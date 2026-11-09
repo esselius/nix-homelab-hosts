@@ -17,10 +17,11 @@
     };
 
     # Raspberry Pi 5 hardware, NVMe disk layout, SD boot, impermanence, and
-    # the bootstrap installer live in this reusable flake. It tracks `main`;
-    # since v0.2.0 it ships modules only: no host/installer configurations and
-    # no imaging CLI. The install flow is `nix build
-    # .#images.rpi5-bootstrap` plus `nixos-anywhere` (see the README Playbooks).
+    # the installer flow live in this reusable flake. It tracks `main`; since
+    # v0.2.0 it ships modules only: no host/installer configurations and no
+    # imaging CLI. This repo composes its own installer image
+    # (`images.rpi5-bootstrap`) and leaves build/flash/install to the input's
+    # README.
     pi5 = {
       url = "github:esselius/nixos-raspberry-pi-5/main";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -104,12 +105,6 @@
             pkgs.ssh-to-age
             # Derive/verify WireGuard public keys (`wg pubkey`) and inspect peers.
             pkgs.wireguard-tools
-            # Provisioning: decompress the installer image
-            # (`task bootstrap`) and drive the install (`task install*`). The
-            # pi5 input stopped shipping its `pi5-image` CLI in v0.2.0, so the
-            # Taskfile calls these two directly.
-            pkgs.nixos-anywhere
-            pkgs.zstd
             # Push host closures to the caches (`task cache-push`): the external
             # Cachix fallback and the local Attic workload.
             pkgs.cachix

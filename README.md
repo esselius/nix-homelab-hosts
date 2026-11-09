@@ -5,11 +5,11 @@ repo, built from a macOS (Apple Silicon) host, installed via nixos-anywhere with
 NVMe, ephemeral root state (impermanence), microSD carrying the bootloader.
 
 > **Where the Pi 5 layer lives:** hardware support, the NVMe disko layout, the SD boot
-> description, impermanence/root-wipe, and the bootstrap installer are in the `pi5` flake
-> input (`nixos-raspberry-pi-5`, tracking `main`). This repository consumes those modules and keeps the
-> incus/VPN/DNS/sops/monitoring/fleet layer. See that repository's README for module options
-> and the manual build/flash/install flow; since v0.2.0 it ships modules only, with no
-> `pi5-image` CLI (the `task` targets below wrap the plain commands instead).
+> description, impermanence/root-wipe, and the installer flow are in the `pi5` flake input
+> (`nixos-raspberry-pi-5`). This repository consumes those modules and keeps the
+> incus/VPN/DNS/sops/monitoring/fleet layer. Build, flash, and install instructions live in
+> that repository's README; this repo keeps only its own installer image
+> (`images.rpi5-bootstrap`) plus the host operations below.
 
 ## Hosts
 
@@ -19,130 +19,17 @@ NVMe, ephemeral root state (impermanence), microSD carrying the bootloader.
 | `rpi5-4gb` | Pi 5 4 GB | secondary | LXC containers only |
 | `rpi5-bootstrap` | either | short-lived installer image from `inputs.pi5.lib.mkPi5Installer` | none |
 
-`rpi5-bootstrap` is not a permanent resident. It is flashed, used once to run `nixos-anywhere`
-against the target disk, and then forgotten; if the SD card or its bootloader generation ever
-breaks, the fix is to reflash this image again (2 minutes, NVMe untouched - see Playbooks).
-An earlier design kept a persistent third "rescue" partition on every SD card so recovery could
-happen without walking back to a Mac. It was dropped: in practice every real incident this project
-hit still ended in a reflash, while the extra partition added real bugs (hand-rolled partition
-math, boot-order ambiguity between two bootable partitions, double the surface area to debug).
-The simple two-partition shape below is deliberately the same shape `nixpkgs`' own
-`sd-image-aarch64.nix` produces.
+`rpi5-bootstrap` is not a permanent resident. It is flashed, used once to install the target
+disk, and then forgotten; if the SD card or its bootloader generation ever
+breaks, the fix is to reflash this image again (2 minutes, NVMe untouched). The SD layout and its
+bootloader mechanics are owned by `pi5.sdBoot` and documented in the `pi5` README.
 
 ## Architecture
 
-Boot chain (both hosts, identical):
-
-```
-Pi 5 EEPROM (SPI) -> stock firmware (SD p1 FAT) -> u-boot.bin -> extlinux.conf (SD p2 ext4)
--> vendor kernel + initrd -> NVMe root (btrfs)
-```
-
-- No U-Boot fork, no EEPROM configuration, no ACPI/EDK2 detour.
-- `pi5.nixosModules.raspberry-pi-5` sets
-  `hardware.raspberry-pi.firmware = { enable = true; uboot.enable = true; }`, which stages
-  firmware, DTBs, overlays, `config.txt`, and `u-boot.bin` onto the FAT declaratively
-  (nixos-hardware PR #1894). Without it a custom SD image fails exactly the two failure modes
-  documented in nixos-hardware issue #1928 (missing Pi 5 DTBs, then "no kernel to load").
-- `generic-extlinux-compatible` generations live on SD p2 and are rewritten on every
-  `nixos-rebuild switch` **once the FAT/boot partitions are mounted** - see the bootloader-install
-  caveat below, this does not happen automatically through `nixos-anywhere`.
-- **Kernel: the vendor default (`linux-rpi` from the `pi5` input), not mainline.** An earlier revision
-  of this repo pinned `pkgs.linuxPackages_latest` (mainline, 7.2.9 at the time) for cache-hit and
-  4K-page reasons. In practice that kernel/firmware-DTB pairing produced `rp1_driver` probe
-  failures (`-22`/EINVAL) that killed USB *and* Ethernet (RP1 hosts both on the Pi 5), confirmed via
-  `dmesg`. Reverting to the profile's vendor kernel (`linux-rpi`, currently `6.18.50`) fixed it
-  immediately - this is the kernel/DTB pairing the firmware package actually ships for. The
-  trade-off: uncached kernel builds on `nix flake update` (no public Hydra jobset yet, tracked by
-  nixos-hardware #1777/#854), and 16K pages. Empirically, **incus VM guests (4K-page Debian 13
-  cloud image) boot fine on this 16K host kernel** - the commonly cited 16K-host/4K-guest KVM
-  incompatibility did not reproduce in testing on this board/kernel combination.
-- The `pi5` input patches `makeModulesClosure` with `allowMissing = true` - the
-  `raspberry-pi-5` profile's initrd wants modules (e.g. `tpm-crb`) that the vendor kernel fork
-  doesn't build; without this override the initrd build fails outright on the first missing module.
-  (Not an effect of `hardware.enableAllHardware`, which is `false` in this config - verified via
-  `nix eval` and by confirming the build genuinely fails without the overlay.)
-
-### Storage
-
-microSD (flashed once per host via the bootstrap image; `/boot` is then owned and rewritten by the
-main host config on every rebuild):
-
-| Partition | FS | Mount | Notes |
-|-----------|----|-------|-------|
-| p1 | FAT32 | `/boot/firmware` | firmware, DTBs, overlays, `config.txt`, `u-boot.bin` |
-| p2 | ext4, bootable | `/boot` | `extlinux.conf` + kernel/initrd per generation |
-
-NVMe (the disk whose system contents disko recreates on a hard reset; the SD is disposable):
-
-| Subvol | Mount | Lifetime |
-|--------|-------|----------|
-| `@root` | `/` | rolled back to pristine at every boot (impermanence, btrfs recipe - no tmpfs, RAM matters on 4/8 GB) |
-| `@nix` | `/nix` | persists |
-| `@persist` | `/persist` | survives reboots: `machine-id`, SSH host keys, `/var/lib/nixos` (UID/GID maps), `/var/lib/incus`, `/var/lib/unbound` (AXFR secondary zonefile), `/var/log` + persistent journald. Deliberately **not** persisted: `/etc/nixos` + `/etc/nix` (declarative, and a flake checkout doesn't belong in `/etc/nixos`), `/root`, `/home` |
-| `@snapshots` | `/snapshots` | snapper's snapshot store for `/persist` (also bind-mounted at `/persist/.snapshots` - see note) |
-
-snapper: `services.snapper.configs."persist"` snapshots `/persist` on a nightly timeline
-(`TIMELINE_*`). snapper always stores snapshots in `<SUBVOLUME>/.snapshots` and requires that path to
-be a subvolume (else snapshots nest inside `@persist` and recurse), so `pi5.impermanence`
-bind-mounts the dedicated `@snapshots` subvolume at `/persist/.snapshots` - leaving `/snapshots` as
-the clean top-level path. Without it, `snapper-timeline` fails on a fresh install.
-
-### The bootloader-install caveat (historical - now fixed, see `pi5.sdBoot`)
-
-`nixos-anywhere`'s install phase only auto-mounts filesystems **disko** declares - it has no flag
-to also mount other filesystems (confirmed via `--help`; no such option exists). Originally `disko`
-in this repo only knew about the NVMe disk, so the installer's bootloader step wrote extlinux files
-into a plain directory on the NVMe root (`@root/boot/...`) instead of onto the SD. The generation
-booted once from that path, by luck, and then **impermanence wiped `@root` on the next boot**,
-taking the bootloader files with it - requiring a manual chroot + `switch-to-configuration boot`
-dance after every install.
-
-**Fixed**: `pi5.sdBoot` (in the `pi5` input) describes the SD card's existing partitions (FAT `FIRMWARE` + ext4
-`NIXOS_BOOT`) via disko's legacy `table` type (`format = "msdos"`, since the SD uses MBR not GPT).
-This is intended for `disko`'s **mount** mode - running
-`nixos-anywhere --flake .#rpi5-8gb --disko-mode mount <host>` now mounts NVMe *and* the SD card
-together automatically, so the bootloader-install step succeeds on its own. Verified end-to-end on
-real hardware: no manual dance needed anymore for either a soft reset (SD reflash, NVMe untouched)
-or deploying onto an existing NVMe install. See Playbooks below.
-
-`pi5.sdBoot` is intended for disko's **mount** mode. Its create-mode `preCreateHook` refuses
-to create a partition table or run `mkfs` on anything that is not already the expected
-two-partition MBR SD with `FIRMWARE`/`NIXOS_BOOT` labels, so a blank or damaged card is
-reflashed rather than silently repartitioned. A hard reset still treats the SD as disposable;
-this repo's `task install:mount` uses mount mode and preserves the existing SD and NVMe
-content. Only the NVMe is intentionally recreated by a hard reset.
-
-### Root-wipe mechanics (impermanence, provided by `pi5.impermanence`)
-
-`boot.initrd.systemd.services.root-wipe` runs before `sysroot.mount`, deletes `@root`, recreates it
-empty. Several non-obvious things had to be fixed empirically:
-
-1. **systemd auto-creates nested subvolumes** under `/` on first boot (`@root/srv`,
-   `@root/var/lib/portables`, `@root/var/lib/machines`, `@root/tmp`, `@root/var/tmp`). A plain
-   `btrfs subvolume delete /btrfs_tmp/@root` fails with "Directory not empty" because of these
-   children - they must be deleted first.
-2. **The initrd environment has no `awk`**, and its shell wrapper does not reliably support bash
-   array syntax or process substitution (`< <(...)`) - a version using either of those *hung the
-   whole boot* rather than failing cleanly. The working recipe parses `btrfs subvolume list`
-   output with a POSIX `while read` loop against a temp file, no arrays, no process substitution.
-3. **`serviceConfig.RemainAfterExit = true` is required.** Without it, systemd started
-   `root-wipe.service` *twice* per boot (confirmed via `journalctl`: two separate "Starting Reset
-   @root..." lines, ~1.5s apart, same boot) - two near-simultaneous `mount` + btrfs-subvolume
-   delete/create passes against the same NVMe device during fragile early-initrd timing reliably
-   hung the entire boot with zero further console output. This was the actual cause of every boot
-   hang encountered during initial bring-up (initially, and wrongly, suspected to be async discard,
-   DTB generation, device-unit ordering, or a vendor-kernel/NVMe hardware issue - all ruled out by
-   direct testing before the real cause was found). Diagnosed safely by replaying the exact
-   mount/delete/create sequence against a disposable test subvolume (shaped identically to a real
-   `@root`, including the same 5 systemd-created nested subvolumes) via a temporary diagnostic
-   initrd unit, from an already-booted warm system - reproduced the double-start and the fix there,
-   with zero reboot-cycle risk, before touching the real `root-wipe` service again.
-4. `neededForBoot` on `/boot` and `/boot/firmware` is **not** needed and actively harmful: U-Boot
-   has already loaded the kernel+initrd into memory before Linux starts, so initrd never needs
-   those SD-card mounts. Marking them `neededForBoot = true` forces initrd to probe the SD/MMC
-   controller concurrently with NVMe PCIe enumeration, which contributed to early hangs before the
-   `RemainAfterExit` issue was found.
+The boot chain, SD/NVMe layout, kernel/module-closure details, and root-wipe
+mechanics are owned by the `pi5` input and documented in its README. This
+repository only layers the host services below on top of
+`pi5.nixosModules.sd-boot`.
 
 ### incus
 
@@ -449,20 +336,13 @@ instance; until then the DNS name will not resolve.
 | Decision | Value | Rationale |
 |----------|-------|-----------|
 | nixpkgs | `nixos-unstable`, pinned in `flake.lock` | stable 26.05 SD images lack Pi 5 boot files (nixpkgs PR #537862 is on unstable); pinning means updates only happen deliberately |
-| Pi 5/NVMe/boot layer | `inputs.pi5` (`nixos-raspberry-pi-5`), `main` | extracted reusable modules; this repo keeps the application/fleet config plus its extra persistence paths. Since `v0.2.0` it is modules-only (no imaging CLI, no host configs) |
-| Board support | `inputs.pi5` → `nixos-hardware.nixosModules.raspberry-pi-5` | upstream profile: extlinux + BCM2712 DTB filter + NVMe/PCIe/RP1 initrd + firmware staging options |
-| Kernel | **vendor `linux-rpi` (profile default via `inputs.pi5`)** | mainline (`linuxPackages_latest`) produced `rp1_driver -22` against this firmware package's DTBs, killing USB+Ethernet; the vendor kernel is the pairing the firmware was actually built for. Trade-off documented above |
-| Boot device | microSD, bootloader permanently on SD | U-Boot v2026.10 still lacks NVMe support (`rpi_arm64_defconfig` has no `CONFIG_NVME_PCI`/`CONFIG_CMD_NVME`); NVMe-only boot needs the Pi firmware plus a kernel bootloader or a future U-Boot patch |
-| SD layout | plain 2-partition (stock `sd-image-aarch64` shape, provided by `inputs.pi5`) | a 3-partition design with a persistent rescue OS was tried and reverted - see Hosts section |
-| Filesystem | btrfs (checksums on write + scrubs; no third-party module ever constrains `nix flake update`; layout provided by `inputs.pi5`) | the RAM lens made this the winner over ZFS for 8/4 GB boards |
-| Install | `nixos-anywhere`, kexec skipped (installer provided by `inputs.pi5`) | `VARIANT_ID=installer` on the bootstrap image makes nixos-anywhere's `runKexec()` early-return; kexec on Pi 5 is flaky |
+| Pi 5/NVMe/boot layer | `inputs.pi5` (`nixos-raspberry-pi-5`), `main` | extracted reusable modules and the build/flash/install flow; this repo keeps the application/fleet config, its installer image, and its extra persistence paths |
 | Topology | standalone pair, no cluster | 2-member Cowsql/Raft clusters lose quorum on a single node update; container live migration is stop-and-move anyway for real workloads; offline `incus move` covers the need |
 | TLS server cert | Let's Encrypt, DNS-01 via GoDaddy | publicly trusted (no browser warning, no keychain import), no inbound `:80`, no CA to run or rotate; GoDaddy creds held in sops |
 | Internal TLS trust | vendored Esselius root CA (`modules/pki.nix`) | Attic serves a step-ca certificate, so the hosts need the root in their bundle; this is the same public certificate `konfig` trusts, and a root rotation replaces one file |
 | Client auth | incus client cert trusted by an idempotent `incus-trust-clients` oneshot | avoids running a CA for mTLS and avoids an OIDC broker; `step-ca`/PKI and GitHub-via-Dex were both overkill for two hosts, and kanidm can't do the device grant incus requires. The preseed `certificates` list is create-only and errors on incus restarts, so it is not used |
 | Bridge addressing | explicit per-host subnets | predictable and non-colliding vs `auto`; easy to firewall. The VPN bridge's network address is derived from its `ipv4` CIDR so the masquerade can never disagree with it |
 | Guest memory budget | per-host (6 GiB / 2.5 GiB), used as a basis for **per-instance caps** | leaves headroom for host + zram on the 8/4 GB boards; the `container`/`vm` limits are ceilings, not reservations, so one of each can deliberately exceed the budget |
-| Bootstrap ZFS | disabled (`boot.supportedFilesystems.zfs = false`) | the upstream sd-image base profile enables ZFS, pulling in `zfs-kernel`; that needs the kernel's `dev` output, which is absent from the binary caches, forcing a full `linux-rpi` build per image. The installer only mounts btrfs/ext4/ESP |
 | VPN topology | router = WireGuard server; Pis = split-tunnel nodes (`10.6.0.0/24` only) | full tunnel (`0.0.0.0/0`) would route the host's and instances' traffic through the router and disturb direct LAN/instance paths; split tunnel keeps management/LAN direct while still reaching every VPN client |
 | VPN-reachable instances | separate `incusbr-vpn` bridge per host (`10.43.0.0/24`, `10.43.1.0/24`), `ipv4.nat = false` + uplink-scoped masquerade | incus NAT rewrites instance source IPs on any non-bridge egress (incl. `wg0`) and breaks inbound VPN connections; disabling it and masquerading only to the uplink (`end0`) preserves source IPs while keeping internet egress |
 | WireGuard key | sops secrets `wg_private_key` (8gb), `wg_private_key_4gb` (4gb) | matches the existing sops pattern; never in the Nix store or git |
@@ -478,85 +358,14 @@ instance; until then the DNS name will not resolve.
 
 ## Playbooks
 
-`root@<pi-ip>` below always refers to the bootstrap installer (which allows root SSH - required by
-`nixos-anywhere` itself). Once a main system (`rpi5-8gb`/`rpi5-4gb`) is actually running, root SSH
-is disabled there - use `admin@<pi-ip>` + `--sudo` instead (see "Update + rollback" below).
+The Pi 5 build/flash/install and the hard/soft reset flows live in the `pi5`
+README ("Quick start"). This repository only builds its own installer image
+(`nix build .#images.rpi5-bootstrap`) and drives the running hosts.
 
-The Pi 5/NVMe implementation lives in the `pi5` input; these commands are wrapped as
-`task` targets in `Taskfile.yml` (`task --list` shows them all). Since `pi5` v0.2.0 that
-input ships modules only, so the tasks drive the plain commands: `nix build
-.#images.rpi5-bootstrap` plus `zstd -dc`, `scripts/flash-sd.sh`, and `nixos-anywhere`
-(run through `nix develop`, which provides both). The script keeps the guards the retired
-`pi5-image` CLI had: whole disks only, never the internal disk, never the disk backing `/`.
 `HOST` (default `rpi5-8gb`) is the source of truth; the address comes from `inventory.nix`, e.g.
 `task deploy HOST=rpi5-4gb`. Set `IP=` only for a temporary/bootstrap address, and then also
-`ALLOW_IP_OVERRIDE=1`; a mismatched `HOST`/`IP` is refused. `task install` is the hard reset
-(needs `CONFIRM=WIPE`), `task install:mount` the soft reset (needs `CONFIRM=MOUNT`), and
-`task flash DISK=/dev/rdiskX` writes the SD image (needs `CONFIRM=FLASH`).
-
-**Why root SSH can't be disabled on the bootstrap installer too**: tried this (disable root,
-`admin@` + passwordless sudo, same as the main systems) and it fails specifically for
-`nixos-anywhere`, for a hardcoded reason in its own source
-(`libexec/nixos-anywhere/nixos-anywhere.sh`):
-
-```bash
-# Installation will fail if non-root user is used for installer.
-# Switch to root user by copying authorized_keys.
-if [[ ${isInstaller} == "y" ]] && [[ ${sshUser} != "root" ]]; then
-  runSsh "${maybeSudo} mkdir -p /root/.ssh; ${maybeSudo} cp ~/.ssh/authorized_keys /root/.ssh || true"
-  sshConnection="root@${sshHost}"
-fi
-```
-
-For any target with `system.nixos.variant_id = "installer"` (which this bootstrap image sets,
-deliberately, to make `nixos-anywhere`'s `runKexec()` early-return and skip kexec entirely - Pi 5
-kexec is flaky; this isn't just our own finding, it matches other reports of full homelab NixOS
-migrations hitting the same Pi 5 limitation and choosing the identical SD-image workaround), it
-unconditionally switches to `root@<host>` for the rest of the install, regardless of what user was
-originally targeted. There's no flag to override this. So: skipping kexec (deliberate, for Pi 5
-stability) and disabling root SSH on the installer are mutually exclusive; this repo keeps kexec
-skipped and root SSH enabled, contained to a throwaway image that gets reflashed before every use.
-
-### Install / hard reset (wipes NVMe, from the Mac)
-
-The SD card is a disposable installer medium and may be touched during this path. The NVMe is
-the disk whose system contents are intentionally recreated.
-
-```bash
-task bootstrap                     # nix build .#images.rpi5-bootstrap -> pi5-bootstrap.img
-CONFIRM=FLASH task flash DISK=/dev/rdiskX   # unmount + dd + eject (raw disk)
-
-# boot the Pi (NVMe attached), then:
-CONFIRM=WIPE task install HOST=rpi5-8gb
-```
-
-If the NVMe previously held a ZFS pool, the bootstrap's disabled ZFS means disko cannot
-`zpool destroy` it and its leftover label can make disko skip `mkfs.btrfs` (`unknown filesystem type
-'zfs_member'`). Wipe it first from the booted installer:
-
-```bash
-ssh admin@<pi-ip> 'sudo blkdiscard -f /dev/nvme0n1'
-```
-
-That's it - no manual follow-up dance needed anymore (see "bootloader-install caveat" above:
-`pi5.sdBoot` lets `nixos-anywhere` mount the SD card's existing partitions automatically, so the
-bootloader install step succeeds in the same run and the Pi reboots straight into the real system).
-
-If the Mac build host misbehaves during install, run `nixos-anywhere` directly with
-pre-built `--store-paths` (the nixos-anywhere #18 pattern).
-
-### Soft reset (SD reflash, reuse existing NVMe content - e.g. after a wedged SD/bootloader)
-
-```bash
-# reflash the bootstrap image as above, boot the Pi, then:
-CONFIRM=MOUNT task install:mount HOST=rpi5-8gb
-```
-
-`--disko-mode mount` mounts the *existing* NVMe partitions and the SD card without destroying
-anything, then runs the normal install + bootloader-install phases against them. Verified
-end-to-end on real hardware: NVMe content (incus storage pool, containers, VMs) survives
-untouched, bootloader install succeeds automatically, Pi reboots straight into the working system.
-This replaces the old manual chroot + `nixos-enter` dance entirely for this case too.
+`ALLOW_IP_OVERRIDE=1`; a mismatched `HOST`/`IP` is refused. `task --list` shows the host
+operations this repo wraps.
 
 ### Secrets + ACME bootstrap (two-phase)
 
@@ -645,10 +454,8 @@ generation at the U-Boot prompt (extlinux menu, SD p2). Root state is irrelevant
 
 ### Recovery (pick the narrowest one that applies)
 
-| Symptom | Fix | NVMe impact |
-|---|---|---|
-| SD card / bootloader broken or physically dead, NVMe fine | reflash `images.rpi5-bootstrap`, then **soft reset** above | none |
-| Want a genuinely clean slate | reflash, then **hard reset** above (`task install`, i.e. `nixos-anywhere --disko-mode disko`) | **wiped** (disko's create mode destroys + recreates) |
+Install-layer recovery is documented in the `pi5` README: reflash the installer and use the
+soft reset (SD/bootloader lost, NVMe preserved) or the hard reset (clean slate, NVMe wiped).
 
 ### Migration between hosts (offline, no cluster)
 
@@ -685,21 +492,13 @@ pushes fine); the tracker uses the JSONL snapshot instead. Only the Mac needs
 
 ## Verification status
 
-The hardware runs below were done before the Pi 5/NVMe/boot layer was extracted into the
-`pi5` input. The migration preserved the original layout, kernel, firmware, persistence,
-installer `sdImage`, installer SSH settings, and `variant_id`. The extracted layer was then
-hardened intentionally: `/boot` and the firmware partition mount by label, the SD create
-path is guarded, the root wipe is fail-closed, snapshot yearly retention defaults to 0, and
-the installer no longer duplicates the `wheel` group. These are deliberate behavioral
-changes, not drift.
+The Pi 5/NVMe/boot layer's hardware verification lives in the `pi5` README. The runs below cover
+this repository's host layer on top of it.
 
 Confirmed working on real hardware (8 GB board):
 
-- Vendor kernel boots, RP1 (USB + Ethernet) alive, NVMe enumerated on PCIe
 - The Pi 5 vendor kernel/DTB exposes the wired uplink as `end0` (`wld0` is wireless) - there is no
   `eth0` on this image; `vpn.uplink` and `macvlan.parent` therefore default to `end0`
-- Full impermanence mount tree (`@root`, `@nix`, `@persist` + binds, `@snapshots`)
-- `nixos-rebuild switch` from macOS, including the declarative FAT refresh (stale DTBs pruned)
 - incus: `incusbr0` bridge + NAT, `default` btrfs pool (CoW subvolumes verified via `btrfs
   subvolume show`), LXC container with working DHCP + egress, snapshot create/restore,
   **VM guest (Debian 13 cloud image, 4K-page) booted and reachable via incus-agent** on the 16K-page
@@ -709,21 +508,11 @@ Confirmed working on real hardware (8 GB board):
   set through the preseed, creds from the sops `godaddy_acme` EnvironmentFile
 - client-cert trust: the browser-generated UI cert (`incus-ui-localho.st`) is enrolled by
   `incus-trust-clients` and accepted by incusd (`incus config trust list`)
-- The mount + `nixos-enter` dance (mount NVMe subvolumes + SD partitions,
-  `switch-to-configuration boot`) successfully populates the SD boot partition after an install -
-  exercised by hand several times, not yet scripted
-- Full impermanence wipe-cycle test, post partition-layout-simplification and post
-  `root-wipe` `RemainAfterExit` fix: marker file on `/` correctly disappears after reboot,
-  `/persist` marker correctly survives, two consecutive clean reboots, zero failed units each time
-- `nixos-anywhere --disko-mode mount` (soft reset, `pi5.sdBoot`): mounts NVMe + SD together
-  automatically, bootloader install succeeds with zero manual steps, verified end-to-end on real
-  hardware including a full reboot into the working system afterward - the old manual chroot +
-  `nixos-enter` dance is no longer required for either install path
 - Internal TLS trust (`modules/pki.nix`, deployed to `rpi5-8gb`): `curl` against
   `https://cache.int.esselius.dev/homelab/nix-cache-info` returns 200,
   `nix store ping --store https://cache.int.esselius.dev/homelab` succeeds, and Nix no longer logs
   `unable to get local issuer certificate` or retries the Attic substituter
-- `rpi5-4gb` from scratch: `nixos-anywhere` install, host deploy, and incus-native ACME issuance.
+- `rpi5-4gb` from scratch: host deploy and incus-native ACME issuance.
   After adding its SSH host key to `.sops.yaml` and rekeying, the default-on ACME config produced a
   Let's Encrypt cert for `rpi5-4gb.x.esselius.dev` and `https://rpi5-4gb.x.esselius.dev:8443/`
   returns 200
@@ -762,16 +551,7 @@ Pre-flight tested from macOS (not on the Pi):
   and the firewall opens that port globally, so it is reachable from the LAN and the VPN, not just
   `wg0`. Client auth is certificate-based; narrowing the listener/firewall to `wg0`/LAN would be
   defense in depth if that exposure ever becomes unwanted.
-- Every host eval prints disko's "The legacy table is outdated..." warning: `pi5.sdBoot`
-  necessarily uses disko's legacy `table`/`msdos` type for the MBR SD card (disko's new `gpt` type is
-  GPT-only and partlabel-addressed, so it can't describe this disk). It is intended for mount
-  mode and harmless (disko #812 - no way to silence just this warning; `nix --quiet flake check`
-  hides it).
-- NVMe adapter/EEPROM quirks exist for some M.2 hats (nvmd/nixos-raspberrypi #117) - only relevant
-  to a future NVMe-boot path; irrelevant to the current SD-boot design.
 - Power: 27 W USB-C PSU + active cooling required for incus-sustained load on either board.
-- Vendor kernel builds are uncached (no public Hydra jobset for `linux-rpi` yet); a `nix flake
-  update` that bumps the `pi5` input's nixos-hardware pin can mean a multi-hour local kernel build.
 - sops: a host whose SSH host key is not a recipient in `.sops.yaml` fails secret decryption at
   boot (so `incus.service` gets no GoDaddy creds and no cert is issued). Adding recipients means
   re-running `sops updatekeys` on that host's `secrets/<host>.yaml` (and
@@ -789,8 +569,8 @@ Pre-flight tested from macOS (not on the Pi):
   step-ca root without updating that file breaks Attic substitution - deploys still work via Cachix
   or an on-target build, but every Nix invocation on the host logs TLS warnings.
 
-Actionable follow-ups from these risks (sops recipient check, vendor-kernel caching, Incus
-exposure, root-CA rotation) are tracked in beads: `bd list --label readme-scan` from the dev shell.
+Actionable follow-ups from these risks (sops recipient check, Incus exposure, root-CA rotation)
+are tracked in beads: `bd list --label readme-scan` from the dev shell.
 
 ## Future paths (tracked in beads)
 

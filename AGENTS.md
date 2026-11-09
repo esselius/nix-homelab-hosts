@@ -5,14 +5,13 @@ Scope: the NixOS host layer for a small incus VM-host pair (`rpi5-8gb`,
 workloads live here - those run as incus instances.
 
 The Pi 5 hardware support, NVMe disko layout, SD boot description,
-impermanence/root-wipe, and installer image live in the `pi5` flake input
-(`nixos-raspberry-pi-5`). This repo consumes `pi5.nixosModules.sd-boot` (SD
-bootloader, btrfs root on NVMe) and `pi5.lib.mkPi5Installer` rather than
-reintroducing local copies of those modules. The input is tracked at `main`;
-since v0.2.0 it ships modules only: no host/installer configurations and no
-`pi5-image` CLI, so `task bootstrap`, `task flash`, and `task install*` drive
-`nix build`, `scripts/flash-sd.sh`, and `nixos-anywhere` themselves. The
-input's README documents the module options and the manual install flow.
+impermanence/root-wipe, and installer flow live in the `pi5` flake input
+(`nixos-raspberry-pi-5`, tracked at `main`). This repo consumes
+`pi5.nixosModules.sd-boot` (SD bootloader, btrfs root on NVMe) and
+`pi5.lib.mkPi5Installer` (for its own `rpi5-bootstrap` image) rather than
+reintroducing local copies of those modules. The input is modules-only since
+v0.2.0; its README documents the module options and the build/flash/install
+flow, which this repo no longer wraps.
 
 - Prefer small, explicit modules over framework abstractions. `modules/incus/`
   is split by concern; each file contributes to the internal `local.incus.spec`
@@ -58,11 +57,8 @@ input's README documents the module options and the manual install flow.
   IP default. `task deploy` refuses a dirty worktree (`ALLOW_DIRTY=1` overrides),
   runs `nix flake check`, and then `scripts/verify-host.sh`; a failed verify
   fails the deploy (`AUTO_ROLLBACK=1` reverts, or use `task rollback`).
-  Destructive tasks require `CONFIRM=WIPE|MOUNT|FLASH`. The
-  `bootstrap`/`flash`/`install`/`install:mount` tasks replace the retired
-  `pi5-image` CLI (`nix build .#images.rpi5-bootstrap` + `zstd -dc`,
-  `scripts/flash-sd.sh`, `nixos-anywhere`); keep the task-level CONFIRM gates,
-  and keep the flash script's whole-disk/internal-disk guards.
+  Build/flash/install and the hard/soft reset flows are not wrapped here; use
+  the `pi5` input's README.
 - CI (`.github/workflows/ci.yml`) runs `nix flake check` on `macos-14` and a
   native `ubuntu-24.04-arm` runner; the latter exercises
   `checks.aarch64-linux`. Keep both platform check sets in sync via `mkChecks`.

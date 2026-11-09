@@ -22,8 +22,8 @@
         nixos-anywhere hardcodes a requirement for root SSH access on any
         target with system.nixos.variant_id = "installer" (used here to
         skip Raspberry Pi 5's flaky kexec) - there is no flag to override
-        this in nixos-anywhere itself. See README "Playbooks" for the full
-        explanation and the upstream source excerpt.
+        this in nixos-anywhere itself. See the `pi5` README ("No kexec /
+        root SSH on the installer") for the full explanation.
       '';
     };
   };
