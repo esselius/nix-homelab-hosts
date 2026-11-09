@@ -115,8 +115,12 @@ tasks:
           exit 1
         fi
         nix flake check
-        nix run {{.FLAKE}}#pi5-image -- install \
-          --flake {{.FLAKE}} --host {{.HOST}} --mode wipe --yes "root@$ip"
+        # Hard reset: disko destroys and recreates the NVMe. `--disko-mode
+        # disko` is nixos-anywhere's default; it is written out because the
+        # soft reset below changes it.
+        nix develop {{.FLAKE}} -c nixos-anywhere \
+          --flake {{.FLAKE}}#{{.HOST}} --build-on auto --disko-mode disko \
+          --target-host "root@$ip"
 
   install:mount:
     desc: 'SOFT reset: nixos-anywhere --disko-mode mount (NVMe preserved; requires CONFIRM=MOUNT)'
@@ -133,16 +137,25 @@ tasks:
           exit 1
         fi
         nix flake check
-        nix run {{.FLAKE}}#pi5-image -- install \
-          --flake {{.FLAKE}} --host {{.HOST}} --mode mount --yes "root@$ip"
+        # Soft reset: mount the existing NVMe and SD filesystems and rewrite
+        # the system plus bootloader without destroying the NVMe.
+        nix develop {{.FLAKE}} -c nixos-anywhere \
+          --flake {{.FLAKE}}#{{.HOST}} --build-on auto --disko-mode mount \
+          --target-host "root@$ip"
 
   bootstrap:
     desc: Build the bootstrap SD image and decompress it to {{.BOOTSTRAP_IMAGE}}
     cmds:
-      - nix run {{.FLAKE}}#pi5-image -- build --accept-flake-config --flake {{.FLAKE}} --installer rpi5-bootstrap --output {{.BOOTSTRAP_IMAGE}} --force
+      - |
+        set -e
+        # The image is an aarch64-linux derivation; the flake's nixConfig adds
+        # the Cachix substituter, so accept it to avoid building the closure.
+        nix build {{.FLAKE}}#images.rpi5-bootstrap --accept-flake-config --out-link result-bootstrap
+        nix develop {{.FLAKE}} -c zstd -dc result-bootstrap/sd-image/*.img.zst > {{.BOOTSTRAP_IMAGE}}
+        echo "wrote {{.BOOTSTRAP_IMAGE}}"
 
   flash:
-    desc: 'Write {{.BOOTSTRAP_IMAGE}} to a raw disk, e.g. CONFIRM=FLASH task flash DISK=/dev/rdisk4'
+    desc: 'Write {{.BOOTSTRAP_IMAGE}} to a whole disk, e.g. CONFIRM=FLASH task flash DISK=/dev/rdisk4'
     requires:
       vars: [DISK]
     preconditions:
@@ -155,7 +168,7 @@ tasks:
           echo "refusing to overwrite {{.DISK}} without CONFIRM=FLASH" >&2
           exit 1
         fi
-        nix run {{.FLAKE}}#pi5-image -- flash {{.BOOTSTRAP_IMAGE}} {{.DISK}} --yes
+        scripts/flash-sd.sh {{.BOOTSTRAP_IMAGE}} {{.DISK}}
 
   ssh:
     desc: SSH into the running host

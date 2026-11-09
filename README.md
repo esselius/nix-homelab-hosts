@@ -5,11 +5,11 @@ repo, built from a macOS (Apple Silicon) host, installed via nixos-anywhere with
 NVMe, ephemeral root state (impermanence), microSD carrying the bootloader.
 
 > **Where the Pi 5 layer lives:** hardware support, the NVMe disko layout, the SD boot
-> description, impermanence/root-wipe, the bootstrap installer, and the imaging CLI are
-> now in the `pi5` flake input (`nixos-raspberry-pi-5`). This repository consumes those
-> modules and keeps the incus/VPN/DNS/sops/monitoring/fleet layer. See that repository's
-> README for module options, `pi5-image build|flash|install|provision`, and the full
-> bring-up details.
+> description, impermanence/root-wipe, and the bootstrap installer are in the `pi5` flake
+> input (`nixos-raspberry-pi-5`, tracking `main`). This repository consumes those modules and keeps the
+> incus/VPN/DNS/sops/monitoring/fleet layer. See that repository's README for module options
+> and the manual build/flash/install flow; since v0.2.0 it ships modules only, with no
+> `pi5-image` CLI (the `task` targets below wrap the plain commands instead).
 
 ## Hosts
 
@@ -449,7 +449,7 @@ instance; until then the DNS name will not resolve.
 | Decision | Value | Rationale |
 |----------|-------|-----------|
 | nixpkgs | `nixos-unstable`, pinned in `flake.lock` | stable 26.05 SD images lack Pi 5 boot files (nixpkgs PR #537862 is on unstable); pinning means updates only happen deliberately |
-| Pi 5/NVMe/boot layer | `inputs.pi5` (`nixos-raspberry-pi-5`) | extracted reusable modules and imaging CLI; this repo keeps the application/fleet config plus its extra persistence paths |
+| Pi 5/NVMe/boot layer | `inputs.pi5` (`nixos-raspberry-pi-5`), `main` | extracted reusable modules; this repo keeps the application/fleet config plus its extra persistence paths. Since `v0.2.0` it is modules-only (no imaging CLI, no host configs) |
 | Board support | `inputs.pi5` → `nixos-hardware.nixosModules.raspberry-pi-5` | upstream profile: extlinux + BCM2712 DTB filter + NVMe/PCIe/RP1 initrd + firmware staging options |
 | Kernel | **vendor `linux-rpi` (profile default via `inputs.pi5`)** | mainline (`linuxPackages_latest`) produced `rp1_driver -22` against this firmware package's DTBs, killing USB+Ethernet; the vendor kernel is the pairing the firmware was actually built for. Trade-off documented above |
 | Boot device | microSD, bootloader permanently on SD | U-Boot v2026.10 still lacks NVMe support (`rpi_arm64_defconfig` has no `CONFIG_NVME_PCI`/`CONFIG_CMD_NVME`); NVMe-only boot needs the Pi firmware plus a kernel bootloader or a future U-Boot patch |
@@ -482,9 +482,12 @@ instance; until then the DNS name will not resolve.
 `nixos-anywhere` itself). Once a main system (`rpi5-8gb`/`rpi5-4gb`) is actually running, root SSH
 is disabled there - use `admin@<pi-ip>` + `--sudo` instead (see "Update + rollback" below).
 
-The Pi 5/NVMe/imaging implementation lives in the `pi5` input; these commands are wrapped as
-`task` targets in `Taskfile.yml` (`task --list` shows them all) around its `pi5-image` CLI. You
-can also run the CLI directly with `nix run .#pi5-image -- ...`.
+The Pi 5/NVMe implementation lives in the `pi5` input; these commands are wrapped as
+`task` targets in `Taskfile.yml` (`task --list` shows them all). Since `pi5` v0.2.0 that
+input ships modules only, so the tasks drive the plain commands: `nix build
+.#images.rpi5-bootstrap` plus `zstd -dc`, `scripts/flash-sd.sh`, and `nixos-anywhere`
+(run through `nix develop`, which provides both). The script keeps the guards the retired
+`pi5-image` CLI had: whole disks only, never the internal disk, never the disk backing `/`.
 `HOST` (default `rpi5-8gb`) is the source of truth; the address comes from `inventory.nix`, e.g.
 `task deploy HOST=rpi5-4gb`. Set `IP=` only for a temporary/bootstrap address, and then also
 `ALLOW_IP_OVERRIDE=1`; a mismatched `HOST`/`IP` is refused. `task install` is the hard reset
@@ -520,8 +523,8 @@ The SD card is a disposable installer medium and may be touched during this path
 the disk whose system contents are intentionally recreated.
 
 ```bash
-task bootstrap                    # pi5-image build -> pi5-bootstrap.img
-CONFIRM=FLASH task flash DISK=/dev/rdiskX   # pi5-image flash (unmount + dd + eject)
+task bootstrap                     # nix build .#images.rpi5-bootstrap -> pi5-bootstrap.img
+CONFIRM=FLASH task flash DISK=/dev/rdiskX   # unmount + dd + eject (raw disk)
 
 # boot the Pi (NVMe attached), then:
 CONFIRM=WIPE task install HOST=rpi5-8gb
@@ -539,8 +542,8 @@ That's it - no manual follow-up dance needed anymore (see "bootloader-install ca
 `pi5.sdBoot` lets `nixos-anywhere` mount the SD card's existing partitions automatically, so the
 bootloader install step succeeds in the same run and the Pi reboots straight into the real system).
 
-If the Mac build host misbehaves during install, bypass the CLI and run `nixos-anywhere`
-directly with pre-built `--store-paths` (the nixos-anywhere #18 pattern).
+If the Mac build host misbehaves during install, run `nixos-anywhere` directly with
+pre-built `--store-paths` (the nixos-anywhere #18 pattern).
 
 ### Soft reset (SD reflash, reuse existing NVMe content - e.g. after a wedged SD/bootloader)
 
@@ -645,7 +648,7 @@ generation at the U-Boot prompt (extlinux menu, SD p2). Root state is irrelevant
 | Symptom | Fix | NVMe impact |
 |---|---|---|
 | SD card / bootloader broken or physically dead, NVMe fine | reflash `images.rpi5-bootstrap`, then **soft reset** above | none |
-| Want a genuinely clean slate | reflash, then **hard reset** above (`pi5-image install --mode wipe`) | **wiped** (disko's create mode destroys + recreates) |
+| Want a genuinely clean slate | reflash, then **hard reset** above (`task install`, i.e. `nixos-anywhere --disko-mode disko`) | **wiped** (disko's create mode destroys + recreates) |
 
 ### Migration between hosts (offline, no cluster)
 

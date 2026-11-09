@@ -17,9 +17,12 @@
     };
 
     # Raspberry Pi 5 hardware, NVMe disk layout, SD boot, impermanence, and
-    # the bootstrap installer live in this reusable, tagged flake.
+    # the bootstrap installer live in this reusable flake. It tracks `main`;
+    # since v0.2.0 it ships modules only: no host/installer configurations and
+    # no imaging CLI. The install flow is `nix build
+    # .#images.rpi5-bootstrap` plus `nixos-anywhere` (see the README Playbooks).
     pi5 = {
-      url = "github:esselius/nixos-raspberry-pi-5/v0.1.1";
+      url = "github:esselius/nixos-raspberry-pi-5/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -41,7 +44,11 @@
         };
 
       mainHostModules = [
-        pi5.nixosModules.default
+        # `sd-boot` is the stack this pair runs: the microSD carries the
+        # firmware and the bootloader, the btrfs root lives on the NVMe. The
+        # other full stack (`nvme-boot`) would put firmware + U-Boot + /boot
+        # on the NVMe and needs the patched U-Boot from the pi5 input.
+        pi5.nixosModules.sd-boot
         ./modules/nix-settings.nix
         ./modules/ssh-access.nix
         ./modules/site.nix
@@ -81,18 +88,6 @@
 
       images.rpi5-bootstrap = self.nixosConfigurations."rpi5-bootstrap".config.system.build.sdImage;
 
-      # Re-export the installed CLI and pinned nixos-anywhere so
-      # `nix run .#pi5-image` works from this repository.
-      packages.aarch64-darwin = {
-        pi5-image = pi5.packages.aarch64-darwin.pi5-image;
-        nixos-anywhere = pi5.packages.aarch64-darwin.nixos-anywhere;
-      };
-
-      packages.aarch64-linux = {
-        pi5-image = pi5.packages.aarch64-linux.pi5-image;
-        nixos-anywhere = pi5.packages.aarch64-linux.nixos-anywhere;
-      };
-
       devShells.aarch64-darwin.default =
         let
           pkgs = nixpkgs.legacyPackages.aarch64-darwin;
@@ -109,6 +104,12 @@
             pkgs.ssh-to-age
             # Derive/verify WireGuard public keys (`wg pubkey`) and inspect peers.
             pkgs.wireguard-tools
+            # Provisioning: decompress the installer image
+            # (`task bootstrap`) and drive the install (`task install*`). The
+            # pi5 input stopped shipping its `pi5-image` CLI in v0.2.0, so the
+            # Taskfile calls these two directly.
+            pkgs.nixos-anywhere
+            pkgs.zstd
             # Push host closures to the caches (`task cache-push`): the external
             # Cachix fallback and the local Attic workload.
             pkgs.cachix

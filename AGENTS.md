@@ -5,11 +5,14 @@ Scope: the NixOS host layer for a small incus VM-host pair (`rpi5-8gb`,
 workloads live here - those run as incus instances.
 
 The Pi 5 hardware support, NVMe disko layout, SD boot description,
-impermanence/root-wipe, installer image, and imaging CLI live in the `pi5`
-flake input (`nixos-raspberry-pi-5`). This repo should consume
-`pi5.nixosModules.default` and `pi5.lib.mkPi5Installer` rather than
-reintroducing local copies of those modules. The input's README documents the
-module options and `pi5-image` CLI.
+impermanence/root-wipe, and installer image live in the `pi5` flake input
+(`nixos-raspberry-pi-5`). This repo consumes `pi5.nixosModules.sd-boot` (SD
+bootloader, btrfs root on NVMe) and `pi5.lib.mkPi5Installer` rather than
+reintroducing local copies of those modules. The input is tracked at `main`;
+since v0.2.0 it ships modules only: no host/installer configurations and no
+`pi5-image` CLI, so `task bootstrap`, `task flash`, and `task install*` drive
+`nix build`, `scripts/flash-sd.sh`, and `nixos-anywhere` themselves. The
+input's README documents the module options and the manual install flow.
 
 - Prefer small, explicit modules over framework abstractions. `modules/incus/`
   is split by concern; each file contributes to the internal `local.incus.spec`
@@ -56,8 +59,10 @@ module options and `pi5-image` CLI.
   runs `nix flake check`, and then `scripts/verify-host.sh`; a failed verify
   fails the deploy (`AUTO_ROLLBACK=1` reverts, or use `task rollback`).
   Destructive tasks require `CONFIRM=WIPE|MOUNT|FLASH`. The
-  `bootstrap`/`flash`/`install`/`install:mount` tasks wrap `nix run
-  .#pi5-image`; keep the task-level CONFIRM gates when changing them.
+  `bootstrap`/`flash`/`install`/`install:mount` tasks replace the retired
+  `pi5-image` CLI (`nix build .#images.rpi5-bootstrap` + `zstd -dc`,
+  `scripts/flash-sd.sh`, `nixos-anywhere`); keep the task-level CONFIRM gates,
+  and keep the flash script's whole-disk/internal-disk guards.
 - CI (`.github/workflows/ci.yml`) runs `nix flake check` on `macos-14` and a
   native `ubuntu-24.04-arm` runner; the latter exercises
   `checks.aarch64-linux`. Keep both platform check sets in sync via `mkChecks`.

@@ -1,6 +1,8 @@
 result
+result-bootstrap
 .direnv
 pi5-bootstrap.img
+.opencode/
 
 # Beads / Dolt files (added by bd init)
 .dolt/
