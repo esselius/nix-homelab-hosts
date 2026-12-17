@@ -356,7 +356,7 @@ instance; until then the DNS name will not resolve.
 | Incus metrics | Alloy scrapes Incus `/1.0/metrics` (`local.incus.metrics`, loopback-only, unauthenticated), applied by `incus-runtime-config` | per-instance CPU/mem/disk/network with no firewall hole or metrics client cert; the listener is only exposed where a collector runs, and a deploy applies it without restarting incus |
 | Metrics exporters | Unbound + WireGuard exporters, loopback-only, scraped by Alloy | query/cache/rcode and handshake/transfer visibility without exposing another listener on the LAN or `wg0` |
 | Shared site config | `modules/site.nix` (`local.site`) + `mkDefault` | the VPN server identity, DNS zone/bootstrap records, UI client cert and monitoring/TLS toggles must agree across the pair; keeping them in one place removes duplicated host config and the risk of the two hosts drifting apart |
-| Issue tracking | `bd` (beads) in the dev shell; `.beads/` committed with a tracked JSONL snapshot | git-native, dependency-aware tracker that an agent can drive offline from the CLI; JSONL is the sync path because embedded Dolt push hangs against GitHub |
+| Issue tracking | `bd` (beads) in the dev shell; `.beads/` config/hooks committed, GitHub Dolt remote as the backend | git-native, dependency-aware tracker that an agent can drive offline from the CLI; `bd sync` pushes/pulls issue data over the GitHub repo, and the retired JSONL snapshot no longer needs committing alongside code |
 
 ## Playbooks
 
@@ -472,9 +472,11 @@ USB passthrough devices never migrate with an instance; re-attach at the destina
 ## Issue tracking (beads)
 
 Issues live in `.beads/` and are driven by [`bd`](https://github.com/steveyegge/beads)
-from the dev shell. `.beads/config.yaml`, `metadata.json`, hooks, and the tracked
-JSONL snapshot `.beads/issues.jsonl` are committed; the local Dolt database is
-ignored. Use it instead of markdown TODOs:
+from the dev shell. GitHub is the backend: the Dolt remote points at this repo
+(`git+https://…`, `sync.remote` in `.beads/config.yaml`), `.beads/` config and
+hooks are tracked, and the JSONL snapshot is retired. Sync with `bd sync`
+(push/pull against the remote); a fresh clone runs `bd bootstrap`. Use it
+instead of markdown TODOs:
 
 ```bash
 bd ready                  # unblocked work
@@ -482,15 +484,11 @@ bd create "Title" -p 2    # new issue (P0 critical .. P4 backlog)
 bd show <id>              # details and dependencies
 bd update <id> --claim    # take it
 bd close <id>             # done
+bd sync                   # push/pull issue data
 bd prime                  # full workflow context for agents
 ```
 
-`bd` auto-exports after writes (`export.auto`), so commit `.beads/issues.jsonl`
-with the code. A fresh clone loads it with `bd init --from-jsonl` (or
-`bd import .beads/issues.jsonl`). Do not use `bd dolt push` for now: the
-embedded Dolt push hangs against GitHub over both SSH and HTTPS (plain git
-pushes fine); the tracker uses the JSONL snapshot instead. Only the Mac needs
-`bd` from the dev shell, not the hosts.
+Only the Mac needs `bd` from the dev shell, not the hosts.
 
 ## Verification status
 
