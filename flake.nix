@@ -81,6 +81,55 @@
         # layer (root reset, fstrim, scrub, snapper) comes from pi5.
         ./modules/storage.nix
       ];
+      mkDevShell =
+        pkgs:
+        pkgs.mkShell {
+          packages = [
+            # incus-lts.client builds on linux and darwin, so the CLI can drive
+            # the Pis over the remote API from either.
+            pkgs.incus-lts.client
+            # Secrets workflow: edit/rotate secrets/<host>.yaml and secrets/shared/.
+            pkgs.sops
+            pkgs.age
+            # Convert each Pi's SSH host key into an age recipient.
+            pkgs.ssh-to-age
+            # Derive/verify WireGuard public keys (`wg pubkey`) and inspect peers.
+            pkgs.wireguard-tools
+            # Push host closures to the caches (`task cache-push`): the external
+            # Cachix fallback and the local Attic workload.
+            pkgs.cachix
+            pkgs.attic-client
+            # Issue tracking lives in .beads/ (see README "Issue tracking").
+            pkgs.beads
+          ];
+
+          # sops 3.13.3 does not read ~/.ssh/id_ed25519 directly (its SSH
+          # fallback is ~/.ssh/id_rsa only), so derive a native age identity
+          # from the on-disk SSH key on the fly. $HOME is expanded here at
+          # shell entry (the command is exec'd without a shell by sops).
+          shellHook = ''
+            export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i $HOME/.ssh/id_ed25519"
+          '';
+        };
+
+      mkFormatter =
+        pkgs:
+        pkgs.writeShellApplication {
+          name = "fmt-nix-homelab-hosts";
+          runtimeInputs = [
+            pkgs.fd
+            pkgs.nixfmt
+          ];
+          text = ''
+            if [ "$#" -eq 0 ]; then
+              fd --extension nix --exec nixfmt {}
+            elif [ "$1" = "--check" ]; then
+              fd --extension nix --exec nixfmt --check {}
+            else
+              nixfmt "$@"
+            fi
+          '';
+        };
     in
     {
       nixosConfigurations = {
@@ -106,60 +155,18 @@
 
       images.rpi5-bootstrap = self.nixosConfigurations."rpi5-bootstrap".config.system.build.sdImage;
 
-      devShells.aarch64-darwin.default =
-        let
-          pkgs = nixpkgs.legacyPackages.aarch64-darwin;
-        in
-        pkgs.mkShell {
-          packages = [
-            # incus-lts.client builds on darwin (platforms = linux ++ darwin),
-            # so the Mac gets the CLI to drive the Pis over the remote API.
-            pkgs.incus-lts.client
-            # Secrets workflow: edit/rotate secrets/<host>.yaml and secrets/shared/.
-            pkgs.sops
-            pkgs.age
-            # Convert each Pi's SSH host key into an age recipient.
-            pkgs.ssh-to-age
-            # Derive/verify WireGuard public keys (`wg pubkey`) and inspect peers.
-            pkgs.wireguard-tools
-            # Push host closures to the caches (`task cache-push`): the external
-            # Cachix fallback and the local Attic workload.
-            pkgs.cachix
-            pkgs.attic-client
-            # pkgs.opencode
-            # Issue tracking lives in .beads/ (see README "Issue tracking").
-            pkgs.beads
-          ];
+      # The same shell and formatter on both systems: secrets editing (`task
+      # secrets:edit`) runs `nix develop`, so a Linux machine driving the Pis
+      # needs a shell too - and `nix fmt` must work wherever the repo is edited.
+      devShells = {
+        aarch64-darwin.default = mkDevShell nixpkgs.legacyPackages.aarch64-darwin;
+        aarch64-linux.default = mkDevShell nixpkgs.legacyPackages.aarch64-linux;
+      };
 
-          # sops 3.13.3 does not read ~/.ssh/id_ed25519 directly (its SSH
-          # fallback is ~/.ssh/id_rsa only), so derive a native age identity
-          # from the on-disk SSH key on the fly. $HOME is expanded here at
-          # shell entry (the command is exec'd without a shell by sops).
-          shellHook = ''
-            export SOPS_AGE_KEY_CMD="ssh-to-age -private-key -i $HOME/.ssh/id_ed25519"
-          '';
-        };
-
-      formatter.aarch64-darwin =
-        let
-          pkgs = nixpkgs.legacyPackages.aarch64-darwin;
-        in
-        pkgs.writeShellApplication {
-          name = "fmt-nix-homelab-hosts";
-          runtimeInputs = [
-            pkgs.fd
-            pkgs.nixfmt
-          ];
-          text = ''
-            if [ "$#" -eq 0 ]; then
-              fd --extension nix --exec nixfmt {}
-            elif [ "$1" = "--check" ]; then
-              fd --extension nix --exec nixfmt --check {}
-            else
-              nixfmt "$@"
-            fi
-          '';
-        };
+      formatter = {
+        aarch64-darwin = mkFormatter nixpkgs.legacyPackages.aarch64-darwin;
+        aarch64-linux = mkFormatter nixpkgs.legacyPackages.aarch64-linux;
+      };
 
       checks =
         let
