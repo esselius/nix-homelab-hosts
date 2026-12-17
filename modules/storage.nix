@@ -15,4 +15,11 @@
       "/var/lib/unbound"
     ];
   };
+
+  # journald defaults to Storage=auto and never creates /var/log/journal, so
+  # with impermanence the journal stays volatile and the previous boot's logs
+  # vanish on reboot. Alloy ships the journal to Loki, so this also keeps the
+  # log pipeline's history across reboots. (The old `services.journald.storage`
+  # alias throws a Renaming error on the pinned nixpkgs revision.)
+  services.journald.settings.Journal.Storage = "persistent";
 }

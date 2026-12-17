@@ -85,6 +85,16 @@
         pkgs:
         pkgs.mkShell {
           packages = [
+            # Deploy/ops entry points: `task deploy/verify/rollback/cache-push`
+            # drives nixos-rebuild + zstd from this shell, so agents do not rely
+            # on a user profile (AGENTS.md/README tell agents to run task).
+            pkgs.go-task
+            pkgs.nixos-rebuild
+            pkgs.zstd
+            # Ad-hoc checks: the same linters the flake checks run.
+            pkgs.shellcheck
+            pkgs.nixfmt
+            pkgs.fd
             # incus-lts.client builds on linux and darwin, so the CLI can drive
             # the Pis over the remote API from either.
             pkgs.incus-lts.client
@@ -203,6 +213,30 @@
                   ''
                     cd "$src"
                     fd --extension nix --exec nixfmt --check {}
+                    touch $out
+                  '';
+
+              # A host whose age recipient is missing from .sops.yaml or its
+              # secrets/<host>.yaml only fails at boot (silent decryption
+              # failure); check inventory.nix against both files instead.
+              sops-recipients =
+                let
+                  inventory = import ./inventory.nix;
+                  pairs = nixpkgs.lib.concatStringsSep " " (
+                    nixpkgs.lib.mapAttrsToList (host: cfg: "${host}=${cfg.age}") inventory
+                  );
+                in
+                pkgs.runCommand "sops-recipients"
+                  {
+                    src = self;
+                    nativeBuildInputs = [
+                      pkgs.gnugrep
+                      pkgs.gawk
+                    ];
+                  }
+                  ''
+                    cd "$src"
+                    ${pkgs.bash}/bin/bash scripts/check-sops.sh ${pairs}
                     touch $out
                   '';
 

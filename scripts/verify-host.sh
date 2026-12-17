@@ -59,6 +59,12 @@ else
   bad "/boot/extlinux/extlinux.conf is missing"
 fi
 
+if run 'test -d /var/log/journal'; then
+  ok "persistent journald directory present"
+else
+  bad "/var/log/journal is missing (journald is volatile; logs lost on reboot)"
+fi
+
 for unit in incus.service wireguard-wg0.service unbound.service; do
   if run "systemctl is-active --quiet $unit"; then
     ok "$unit active"

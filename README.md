@@ -356,6 +356,7 @@ instance; until then the DNS name will not resolve.
 | Incus metrics | Alloy scrapes Incus `/1.0/metrics` (`local.incus.metrics`, loopback-only, unauthenticated), applied by `incus-runtime-config` | per-instance CPU/mem/disk/network with no firewall hole or metrics client cert; the listener is only exposed where a collector runs, and a deploy applies it without restarting incus |
 | Metrics exporters | Unbound + WireGuard exporters, loopback-only, scraped by Alloy | query/cache/rcode and handshake/transfer visibility without exposing another listener on the LAN or `wg0` |
 | Shared site config | `modules/site.nix` (`local.site`) + `mkDefault` | the VPN server identity, DNS zone/bootstrap records, UI client cert and monitoring/TLS toggles must agree across the pair; keeping them in one place removes duplicated host config and the risk of the two hosts drifting apart |
+| Persistent journald | `services.journald.settings.Journal.Storage = "persistent"` in `modules/storage.nix` | journald's `auto` never creates `/var/log/journal`, so with impermanence the journal stays volatile and boot history vanishes on reboot; Alloy ships the journal to Loki, so this keeps the log pipeline's history too |
 | Issue tracking | `bd` (beads) in the dev shell; `.beads/` config/hooks committed, GitHub Dolt remote as the backend | git-native, dependency-aware tracker that an agent can drive offline from the CLI; `bd sync` pushes/pulls issue data over the GitHub repo, and the retired JSONL snapshot no longer needs committing alongside code |
 
 ## Playbooks
@@ -541,6 +542,12 @@ Pre-flight tested from macOS (not on the Pi):
 - GoDaddy DNS-01 against **Let's Encrypt staging**: creds authenticate, the `_acme-challenge`
   TXT record is written and served by GoDaddy's authoritative NS (and deleted); the only snag was
   recursive-resolver propagation lag (fixed via `LEGO_DNS_PROPAGATION_DISABLE_RNS`)
+- `nix flake check` gates: `eval-all`, `fmt`, `shellcheck`, and `sops-recipients` (every
+  `inventory.nix` host must be a recipient in its `.sops.yaml` rule and `secrets/<host>.yaml`
+  metadata) on both platforms; CI runs the same set on `macos-14` and `ubuntu-24.04-arm`
+- Persistent journald (`Storage=persistent` in `modules/storage.nix`) and the new
+  `/var/log/journal` check in `scripts/verify-host.sh` are eval-verified only until the next
+  deploy reboot confirms `/var/log/journal` exists and survives a reboot on a real host
 
 ## Known risks
 
@@ -555,7 +562,9 @@ Pre-flight tested from macOS (not on the Pi):
 - sops: a host whose SSH host key is not a recipient in `.sops.yaml` fails secret decryption at
   boot (so `incus.service` gets no GoDaddy creds and no cert is issued). Adding recipients means
   re-running `sops updatekeys` on that host's `secrets/<host>.yaml` (and
-  `secrets/shared/godaddy.yaml`) from a machine that can already decrypt.
+  `secrets/shared/godaddy.yaml`) from a machine that can already decrypt. The `sops-recipients`
+  flake check catches the missed-recipient case early: every `inventory.nix` host must be a
+  recipient in both its `.sops.yaml` creation rule and its `secrets/<host>.yaml` metadata.
 - VPN-client -> instance reachability depends on router-side config outside this repo (the Pi
   peer's `AllowedIPs` must include the incus subnet, and forwarding must be permitted). A missing
   route or forward rule presents as "the Pi's wg IP pings, an instance doesn't". Cross-host
