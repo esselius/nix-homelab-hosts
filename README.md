@@ -335,7 +335,9 @@ instance; until then the DNS name will not resolve.
 
 | Decision | Value | Rationale |
 |----------|-------|-----------|
-| nixpkgs | `nixos-unstable`, pinned in `flake.lock` | stable 26.05 SD images lack Pi 5 boot files (nixpkgs PR #537862 is on unstable); pinning means updates only happen deliberately |
+| nixpkgs | `nixos-26.11`, pinned in `flake.lock` | the stable release ships the Pi 5 boot files (26.05 did not); pinning means updates only happen deliberately |
+| Kernel | 6.18.50 vendor kernel from the previous 26.11pre pin | 26.11's 6.18.65 derivation is not in a public cache and needs a long local `linux-rpi` build; the 6.18.50 kernel and modules are already in `esselius.cachix.org` and Attic. Drop `modules/kernel-cached.nix` and the two `*-kernel` inputs once 6.18.65 is cached |
+| macOS Linux builder | `modules/nixpkgs-compat.nix` | the macOS store is case-insensitive; ncurses 6.6 stores the `linux` terminfo entry under `l~nix~case~hack~1`, which otherwise makes `make-initrd-ng` fail on the dangling `l/linux` link |
 | Pi 5/NVMe/boot layer | `inputs.pi5` (`nixos-raspberry-pi-5`), `main` | extracted reusable modules and the build/flash/install flow; this repo keeps the application/fleet config, its installer image, and its extra persistence paths |
 | Topology | standalone pair, no cluster | 2-member Cowsql/Raft clusters lose quorum on a single node update; container live migration is stop-and-move anyway for real workloads; offline `incus move` covers the need |
 | TLS server cert | Let's Encrypt, DNS-01 via GoDaddy | publicly trusted (no browser warning, no keychain import), no inbound `:80`, no CA to run or rotate; GoDaddy creds held in sops |

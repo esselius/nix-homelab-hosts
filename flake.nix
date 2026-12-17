@@ -9,7 +9,18 @@
   };
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+
+    # The 6.18.65 vendor kernel that 26.11 builds is not in a public binary
+    # cache, so switching to it means a long local `linux-rpi` compile. Reuse
+    # the 6.18.50 kernel from the previous pin instead: its kernel and modules
+    # are already in esselius.cachix.org and Attic. Remove these two inputs
+    # (and modules/kernel-cached.nix) once the newer kernel is cached.
+    nixpkgs-kernel.url = "github:NixOS/nixpkgs/e7439b6b14ad3cc35d05608ebca9bce01a25f5f8";
+    nixos-hardware-kernel = {
+      url = "github:NixOS/nixos-hardware/4bc63156b109ee7b4103e3ec30565c8c92bde435";
+      flake = false;
+    };
 
     sops-nix = {
       url = "github:Mic92/sops-nix";
@@ -50,6 +61,9 @@
         # other full stack (`nvme-boot`) would put firmware + U-Boot + /boot
         # on the NVMe and needs the patched U-Boot from the pi5 input.
         pi5.nixosModules.sd-boot
+        # Reuse the cached 6.18.50 vendor kernel; see the inputs above.
+        ./modules/kernel-cached.nix
+        ./modules/nixpkgs-compat.nix
         ./modules/nix-settings.nix
         ./modules/ssh-access.nix
         ./modules/site.nix
@@ -75,8 +89,11 @@
 
         rpi5-bootstrap = pi5.lib.mkPi5Installer {
           hostName = "rpi5-bootstrap";
+          specialArgs = { inherit inputs; };
           # ssh-access.nix supplies the root/admin keys from site.sshPublicKey.
           extraModules = [
+            ./modules/kernel-cached.nix
+            ./modules/nixpkgs-compat.nix
             ./modules/nix-settings.nix
             ./modules/ssh-access.nix
             {
@@ -109,7 +126,7 @@
             # Cachix fallback and the local Attic workload.
             pkgs.cachix
             pkgs.attic-client
-            pkgs.opencode
+            # pkgs.opencode
             # Issue tracking lives in .beads/ (see README "Issue tracking").
             pkgs.beads
           ];

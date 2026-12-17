@@ -28,6 +28,12 @@ flow, which this repo no longer wraps.
   `pi5.impermanence.extraDirectories` (`/var/lib/incus`, `/var/lib/unbound`) and
   opts the reference hosts into snapshots. Generic persistence, fstrim, scrub,
   the snapper configuration, and the root reset come from the `pi5` input.
+- `modules/kernel-cached.nix` pins the 6.18.50 vendor kernel/modules from the
+  previous 26.11pre pin because the 26.11 kernel is not in a public cache. It
+  also disables the device-tree filter. Remove it and the `nixpkgs-kernel` /
+  `nixos-hardware-kernel` inputs once the 6.18.65 kernel is cached.
+- `modules/nixpkgs-compat.nix` works around the ncurses 6.6 case-hack terminfo
+  path when building from the case-insensitive macOS store.
 - Bump the `pi5` flake input deliberately (`nix flake update pi5`); a
   `nixos-hardware` bump there can trigger a long local vendor-kernel build.
 - This repo documents *why*, not just what: keep the README's decisions ledger,
