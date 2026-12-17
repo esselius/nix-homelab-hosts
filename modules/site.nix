@@ -11,8 +11,8 @@ in
       type = lib.types.str;
       default = "int.esselius.dev";
       description = ''
-        Internal DNS zone. Served by Incus's built-in DNS (see
-        modules/incus/dns.nix) and resolved by each host's Unbound.
+        Internal DNS zone. Served by Incus's built-in DNS (the zone forward is
+        set by modules/incus/runtime.nix) and resolved by each host's Unbound.
       '';
     };
 

@@ -4,7 +4,7 @@ let
   hostName = config.networking.hostName;
 
   # Incus's per-instance metrics, scraped from the loopback listener that
-  # modules/incus/preseed.nix exposes when local.incus.metrics.enable is set.
+  # modules/incus/runtime.nix exposes when local.incus.metrics.enable is set.
   # The endpoint is HTTPS with Incus's own certificate, hence skip-verify.
   incusScrape = lib.optionalString (cfg.scrapeIncus && config.local.incus.metrics.enable) ''
     prometheus.scrape "incus" {
