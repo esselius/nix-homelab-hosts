@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 # Post-deploy smoke test for a running host.
-# Usage: scripts/verify-host.sh <host> <ip> [admin]
+# Usage: scripts/verify-host.sh <host> <ip> [admin] [expected-system]
+#
+# `expected-system` (the flake's `config.system.build.toplevel.outPath`) makes
+# the script fail on a stale or partially activated generation, not just an
+# incomplete closure. `task deploy`/`task verify` pass it; `task rollback`
+# cannot (the previous generation is only known on the target), so it omits it.
+#
+# Per-host features (VPN bridge, Incus metrics, host DNS) are read from the
+# flake with `nix eval`; conditional checks run only where the host enables
+# them. When the flake cannot be evaluated (e.g. no repo on $PATH of the caller),
+# they are skipped with a warning.
+#
+# Cache reachability is deliberately warn-only: deploys have their own
+# substitute chain (Cachix -> Attic -> on-target build, see README "Update +
+# rollback"), so an unreachable cache must not fail an otherwise-good host.
+# Set CACHE_STRICT=1 to make it fatal instead.
 set -euo pipefail
 
-host="${1:?usage: $0 <host> <ip> [admin]}"
-ip="${2:?usage: $0 <host> <ip> [admin]}"
+host="${1:?usage: $0 <host> <ip> [admin] [expected-system]}"
+ip="${2:?usage: $0 <host> <ip> [admin] [expected-system]}"
 admin="${3:-admin}"
+expected_system="${4:-}"
 cache_url="${CACHE_URL:-https://cache.int.esselius.dev/homelab}"
 
 ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$admin@$ip")
@@ -53,6 +69,17 @@ else
   bad "/run/current-system is not a NixOS system"
 fi
 
+# The activated generation must be the one this verify was meant to check: a
+# stale or partially switched generation otherwise passes everything above.
+if [ -n "$expected_system" ]; then
+  current_system="$(run 'readlink /run/current-system' || true)"
+  if [ "$current_system" = "$expected_system" ]; then
+    ok "current generation matches the deploy target"
+  else
+    bad "current generation is ${current_system:-unknown}, expected $expected_system"
+  fi
+fi
+
 if run 'test -f /boot/extlinux/extlinux.conf'; then
   ok "extlinux boot entry present"
 else
@@ -79,10 +106,91 @@ else
   bad "incus network incusbr0 is missing"
 fi
 
+# Feature flags from the flake: "key=value ..." on one line, empty when the
+# eval fails (offline, no repo checkout) - then the conditional checks below
+# are skipped rather than failed.
+flags="$(
+  nix eval --raw ".#nixosConfigurations.${host}.config" --apply 'c:
+    with builtins; concatStringsSep " " [
+      ("vpn=" + toString c.local.incus.network.vpn.enable)
+      ("vpnBridge=" + c.local.incus.network.vpn.bridge)
+      ("metrics=" + toString c.local.incus.metrics.enable)
+      ("metricsAddress=" + c.local.incus.metrics.address)
+      ("dnsAddress=" + (if c.local.incus.dnsAddress != null then c.local.incus.dnsAddress else ""))
+      ("dns=" + toString c.local.dns.enable)
+      ("zone=" + c.local.dns.zone)
+      ("bootstrap=" + (head (attrNames c.local.dns.bootstrap)))
+    ]' 2>/dev/null || true
+)"
+
+# Read one key=value out of $flags (empty result when missing).
+get_flag() {
+  local key="$1" kv
+  for kv in $flags; do
+    case "$kv" in
+      "$key="*) printf '%s' "${kv#*=}" ; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+if [ -z "$flags" ]; then
+  warn "cannot evaluate the flake; skipping VPN/DNS/metrics checks"
+fi
+
+if [ "$(get_flag vpn)" = "1" ]; then
+  vpn_bridge="$(get_flag vpnBridge || true)"
+  if run "incus network show ${vpn_bridge:-incusbr-vpn} >/dev/null 2>&1"; then
+    ok "incus network $vpn_bridge present"
+  else
+    bad "incus network $vpn_bridge is missing"
+  fi
+  # The uplink-scoped masquerade is what gives VPN-bridge instances internet
+  # egress (see modules/incus/vpn-bridge.nix); a missing table silently drops it.
+  if run "nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade"; then
+    ok "VPN bridge masquerade rule present"
+  else
+    bad "nftables table incus-vpn-nat is missing (VPN bridge has no egress)"
+  fi
+fi
+
+if [ "$(get_flag metrics)" = "1" ] || [ -n "$(get_flag dnsAddress)" ]; then
+  if run "systemctl is-active --quiet incus-runtime-config.service"; then
+    ok "incus-runtime-config applied"
+  else
+    bad "incus-runtime-config.service is not active"
+  fi
+fi
+
+if [ "$(get_flag metrics)" = "1" ]; then
+  metrics_address="$(get_flag metricsAddress || true)"
+  if run "curl -fsS --max-time 5 'http://${metrics_address:-127.0.0.1:9100}/1.0/metrics' >/dev/null"; then
+    ok "Incus metrics endpoint answers on $metrics_address"
+  else
+    bad "Incus metrics endpoint does not answer on $metrics_address"
+  fi
+fi
+
+if [ "$(get_flag dns)" = "1" ]; then
+  dns_name="$(get_flag bootstrap || true).$(get_flag zone || true)"
+  # resolved routes the internal zone to the host's Unbound (modules/dns.nix),
+  # so this exercises resolver -> Unbound -> bootstrap record end to end.
+  if run "resolvectl query '$dns_name' >/dev/null"; then
+    ok "$dns_name resolves through the host resolver"
+  else
+    bad "$dns_name does not resolve through the host resolver"
+  fi
+fi
+
 if run "nix store info --store '$cache_url' >/dev/null 2>&1"; then
   ok "cache reachable ($cache_url)"
 else
-  warn "cache not reachable ($cache_url); deploys may fall back"
+  # Warn-only on purpose (see header); CACHE_STRICT=1 makes it fail instead.
+  if [ "${CACHE_STRICT:-0}" = 1 ]; then
+    bad "cache not reachable ($cache_url) and CACHE_STRICT=1"
+  else
+    warn "cache not reachable ($cache_url); deploys may fall back"
+  fi
 fi
 
 printf '  host: %s\n' "$(run 'nixos-version' || echo unknown)"

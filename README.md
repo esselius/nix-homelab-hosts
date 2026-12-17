@@ -428,9 +428,19 @@ task rollback             # previous NixOS generation + verify
 `task deploy` refuses a dirty worktree (override with `ALLOW_DIRTY=1`), runs
 `nix flake check` first (skip with `SKIP_CHECK=1`), passes `--diff` to show
 changed units, then runs `scripts/verify-host.sh`: systemd state/failed units,
-the current system closure, the extlinux entry, incus, `incusbr0`, and cache
-reachability. A failed verify leaves the deploy failed; set `AUTO_ROLLBACK=1` to
-also switch back immediately, or run `task rollback` afterwards.
+the extlinux entry, persistent journald (`/var/log/journal`), incus,
+`incusbr0`, and cache reachability (warn-only by default; `CACHE_STRICT=1`
+makes it fatal - the deploy itself has its own substitute chain). Deploy and
+`task verify` pass the flake's toplevel path, so a stale or partially switched
+generation fails the verify; `task rollback` cannot know the expected
+generation and omits that check. Per-host features are read from the flake
+with `nix eval`: the VPN bridge and its nftables masquerade rule,
+`incus-runtime-config`, the loopback Incus metrics endpoint, and resolution of
+an internal-zone bootstrap name through the host resolver are only checked
+where the host enables them. The script is covered by the `verify-host-test`
+flake check (mocked `ssh`/`nix`, no real host needed). A failed verify leaves
+the deploy failed; set `AUTO_ROLLBACK=1` to also switch back immediately, or
+run `task rollback` afterwards.
 
 Substituters are layered so a host deploy never depends on the cluster
 (`modules/nix-cache.nix`): **Cachix** (external, always up - holds the vendor
@@ -542,12 +552,16 @@ Pre-flight tested from macOS (not on the Pi):
 - GoDaddy DNS-01 against **Let's Encrypt staging**: creds authenticate, the `_acme-challenge`
   TXT record is written and served by GoDaddy's authoritative NS (and deleted); the only snag was
   recursive-resolver propagation lag (fixed via `LEGO_DNS_PROPAGATION_DISABLE_RNS`)
-- `nix flake check` gates: `eval-all`, `fmt`, `shellcheck`, and `sops-recipients` (every
-  `inventory.nix` host must be a recipient in its `.sops.yaml` rule and `secrets/<host>.yaml`
-  metadata) on both platforms; CI runs the same set on `macos-14` and `ubuntu-24.04-arm`
+- `nix flake check` gates: `eval-all`, `fmt`, `shellcheck`, `sops-recipients`, and
+  `verify-host-test` (every `inventory.nix` host must be a recipient in its `.sops.yaml` rule and
+  `secrets/<host>.yaml` metadata; `scripts/verify-host.sh` is exercised against a mocked ssh/nix
+  covering the generation assertion and the conditional VPN/DNS/metrics checks) on both platforms;
+  CI runs the same set on `macos-14` and `ubuntu-24.04-arm`
 - Persistent journald (`Storage=persistent` in `modules/storage.nix`) and the new
   `/var/log/journal` check in `scripts/verify-host.sh` are eval-verified only until the next
-  deploy reboot confirms `/var/log/journal` exists and survives a reboot on a real host
+  deploy reboot confirms `/var/log/journal` exists and survives a reboot on a real host; the same
+  applies to the new generation assertion and conditional verify checks, which run on the next
+  `task deploy`/`task verify`
 
 ## Known risks
 

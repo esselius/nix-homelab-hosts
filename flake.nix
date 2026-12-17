@@ -240,6 +240,25 @@
                     touch $out
                   '';
 
+              # scripts/verify-host.sh against a mocked ssh/nix: exercises the
+              # generation assertion and the conditional VPN/DNS/metrics checks
+              # without a real host (works in a sandbox, no nix needed).
+              verify-host-test =
+                pkgs.runCommand "verify-host-test"
+                  {
+                    src = self;
+                    nativeBuildInputs = [
+                      pkgs.bash
+                      pkgs.coreutils
+                      pkgs.gnugrep
+                    ];
+                  }
+                  ''
+                    cd "$src"
+                    ${pkgs.bash}/bin/bash scripts/test-verify-host.sh
+                    touch $out
+                  '';
+
               # The hand-written shell (node_exporter textfile collectors) is the
               # one layer `nix fmt` does not cover.
               shellcheck =

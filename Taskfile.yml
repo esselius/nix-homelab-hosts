@@ -50,7 +50,7 @@ tasks:
             --target-host "{{.ADMIN}}@$ip" --build-host "{{.ADMIN}}@$ip" --sudo --diff
         fi
 
-        if ! scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}"; then
+        if ! scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}" "$system"; then
           echo "deploy verification failed for {{.HOST}}" >&2
           if [ "${AUTO_ROLLBACK:-0}" = 1 ]; then
             echo "rolling back to the previous generation" >&2
@@ -67,7 +67,9 @@ tasks:
       - |
         set -e
         ip="$(scripts/host-ip.sh "{{.HOST}}" "{{.IP}}")"
-        scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}"
+        # Assert the running generation is the one the flake currently builds.
+        system="$(nix eval --raw ".#nixosConfigurations.{{.HOST}}.config.system.build.toplevel.outPath")"
+        scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}" "$system"
 
   rollback:
     desc: 'Roll HOST back to its previous NixOS generation and verify it'
