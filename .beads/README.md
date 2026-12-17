@@ -1,81 +1,42 @@
-# Beads - AI-Native Issue Tracking
+# Beads — issue tracking in this repo
 
-Welcome to Beads! This repository uses **Beads** for issue tracking - a modern, AI-native tool designed to live directly in your codebase alongside your code.
+Issue tracking uses [bd](https://github.com/steveyegge/beads), initialized under
+`.beads/`. Workflow commands live in the root `AGENTS.md` ("Issue tracking");
+this file explains the sync model, which differs from beads' default.
 
-## What is Beads?
+## Sync model: the GitHub Dolt remote is the backend
 
-Beads is issue tracking that lives in your repo, making it perfect for AI coding agents and developers who want their issues close to their code. No web UI required - everything works through the CLI and integrates seamlessly with git.
+- The Dolt remote `origin` is this same GitHub repo
+  (`git+https://github.com/esselius/nix-homelab-hosts`). `bd dolt
+  push/pull` — or `bd sync`, which wraps pull + conflict check + push — moves
+  issue history over the git transport. GitHub is both the issue backend and
+  the backup; nothing issue-related needs to be tracked in git itself.
+- `.beads/issues.jsonl` is **retired**: no longer auto-exported and no longer
+  tracked. It is kept out of the tree by `.beads/.gitignore`.
+- A fresh clone runs `bd bootstrap` to re-clone the database from the remote
+  (not `bd init --from-jsonl` — there is no snapshot to import anymore).
+- History divergence ("no common ancestor") only happens if a local database
+  is ever rebuilt outside the remote lineage. If it does, the tracked git
+  history has the last JSONL exports; resolve deliberately with
+  `bd dolt push --force` only after comparing content.
+- `bd` mutating commands may print a "repair" banner suggesting
+  `bd dolt remote add origin … && bd dolt push`. Ignore it — the remote is
+  already configured and the banner is the tool's default advice.
 
-**Learn more:** [github.com/steveyegge/beads](https://github.com/steveyegge/beads)
-
-## Quick Start
-
-### Essential Commands
-
-```bash
-# Create new issues
-bd create "Add user authentication"
-
-# View all issues
-bd list
-
-# View issue details
-bd show <issue-id>
-
-# Update issue status
-bd update <issue-id> --claim
-bd update <issue-id> --status done
-
-# Sync with Dolt remote
-bd dolt push
-```
-
-### Working with Issues
-
-Issues in Beads are:
-- **Git-native**: Stored in Dolt database with version control and branching
-- **AI-friendly**: CLI-first design works perfectly with AI coding agents
-- **Branch-aware**: Issues can follow your branch workflow
-- **Sync-ready**: Uses Dolt remotes for backup and team sharing
-
-## Why Beads?
-
-✨ **AI-Native Design**
-- Built specifically for AI-assisted development workflows
-- CLI-first interface works seamlessly with AI coding agents
-- No context switching to web UIs
-
-🚀 **Developer Focused**
-- Issues live in your repo, right next to your code
-- Works offline, syncs when you push
-- Fast, lightweight, and stays out of your way
-
-🔧 **Git Integration**
-- Dolt-native sync via bd dolt push / bd dolt pull
-- Branch-aware issue tracking
-- Dolt-native three-way merge resolution
-
-## Get Started with Beads
-
-Try Beads in your own projects:
+## Daily commands
 
 ```bash
-# Install Beads
-curl -sSL https://raw.githubusercontent.com/steveyegge/beads/main/scripts/install.sh | bash
-
-# Initialize in your repo
-bd init
-
-# Create your first issue
-bd create "Try out Beads"
+bd ready            # issues ready to work (no open blockers)
+bd create --title="…" --description="…"   # new issue
+bd update <id> --claim                    # claim work
+bd close <id> --reason="…"
+bd prime            # full workflow + session context
+bd lint / bd stale  # hygiene checks
 ```
 
-## Learn More
+## Git hooks
 
-- **Documentation**: [github.com/steveyegge/beads/docs](https://github.com/steveyegge/beads/tree/main/docs)
-- **Quick Start Guide**: Run `bd quickstart`
-- **Examples**: [github.com/steveyegge/beads/examples](https://github.com/steveyegge/beads/tree/main/examples)
-
----
-
-*Beads: Issue tracking that moves at the speed of thought* ⚡
+`.beads/hooks/` holds the versioned hook shims (pre-commit, post-merge,
+post-checkout, pre-push, prepare-commit-msg). They are not installed by a
+fresh clone — run `bd hooks install` once per machine so the snapshot stays
+fresh automatically.

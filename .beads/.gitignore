@@ -68,6 +68,11 @@ backup/
 # Per-project environment file (Dolt connection config, GH#2520)
 .env
 
+# The GitHub Dolt remote is the issue backend; the JSONL export is retired
+# (no longer auto-exported or tracked). Local-only convenience file if it
+# ever regenerates.
+issues.jsonl
+
 # Legacy files (from pre-Dolt versions)
 *.db
 *.db?*
@@ -80,3 +85,6 @@ bd.db
 # They would override fork protection in .git/info/exclude.
 # Config files (metadata.json, config.yaml) are tracked by git by default
 # since no pattern above ignores them.
+
+# Transient JSONL sidecar written by the auto-import from the tracked snapshot
+.auto-import-issues.jsonl

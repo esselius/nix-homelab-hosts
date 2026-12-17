@@ -71,8 +71,12 @@ issue-prefix: homelab
 # - linear.api_key  → use LINEAR_API_KEY env var instead
 # - github.token    → use GITHUB_TOKEN env var instead
 
-# Dolt push to GitHub hangs in the embedded engine (SSH and HTTPS), so the
-# tracked JSONL export is the sync/backup channel until that transport works.
-export:
-    auto: true
-    git-add: true
+# GitHub is the issue backend: the Dolt remote lives in the same repo
+# (git+https://github.com/esselius/nix-homelab-hosts), and `bd dolt
+# push/pull`/`bd sync` move history over the git transport. This works with bd
+# >= 1.3.4; older versions hung here, which is why the repo previously used a
+# tracked issues.jsonl snapshot. That file is retired: untracked and no longer
+# auto-exported. A fresh clone runs `bd bootstrap` (re-clone from the Dolt
+# remote) instead of `bd init --from-jsonl`.
+sync:
+    remote: "git+https://github.com/esselius/nix-homelab-hosts"

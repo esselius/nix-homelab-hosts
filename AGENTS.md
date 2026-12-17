@@ -41,10 +41,11 @@ flow, which this repo no longer wraps.
 - Issue tracking uses `bd` (beads), initialized under `.beads/` and available in
   the dev shell. Use `bd ready`, `bd create`, `bd show <id>`, `bd update <id>
   --claim`, and `bd close <id>` instead of markdown TODO lists; run `bd prime`
-  for the full workflow. `.beads/` config, hooks, and the auto-exported
-  `issues.jsonl` snapshot are tracked (commit it with code); the local Dolt
-  database is ignored and a fresh clone runs `bd init --from-jsonl`. Do not run
-  `bd dolt push` - embedded Dolt hangs against GitHub.
+  for the full workflow. GitHub is the backend: the Dolt remote is this repo
+  (`git+https://…`, `sync.remote` in `.beads/config.yaml`), `.beads/`
+  config/hooks are tracked, and `issues.jsonl` is retired — sync with
+  `bd sync`, and a fresh clone runs `bd bootstrap` (not `bd init
+  --from-jsonl`).
 - Run `task fmt` and `nix flake check` before committing. `nix fmt` (and
   `task fmt`) formats the tree via the flake formatter; `nix flake check` covers
   `checks.eval-all`, `checks.fmt`, and `checks.shellcheck`.
