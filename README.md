@@ -49,7 +49,7 @@ toggles) live in `modules/site.nix` and are wired in with `mkDefault`.
 | `default.nix` | enable, `pkgs.incus-lts`, UI, `incus-admin` group; declares the `local.incus.spec` interface |
 | `network.nix` | managed bridge, explicit subnets, optional macvlan profile, firewall |
 | `vpn-bridge.nix` | optional `incusbr-vpn` bridge + `vpn` profile, uplink-scoped egress masquerade |
-| `storage.nix` | btrfs `default` pool at `/persist/incus-pool` |
+| `storage.nix` | `default` pool (btrfs at `/persist/incus-pool` in production; driver/source overridable for the VM test) |
 | `profiles.nix` | `default`/`container`/`vm` profiles from a per-host RAM budget |
 | `tls.nix` | Let's Encrypt server cert (GoDaddy DNS-01) + trusted client certs |
 | `runtime.nix` | idempotent `incus config set` for DNS + metrics (no incus restart needed) |
@@ -71,9 +71,11 @@ toggles) live in `modules/site.nix` and are wired in with `mkDefault`.
   in place (`Error: Storage pool "default" is of type "dir" instead of "btrfs"`) - migrating a live
   pool between drivers means deleting the old one first (`incus storage delete default`, after
   removing whatever profile device references it), then letting preseed recreate it fresh.
-- Storage pool driver is `btrfs` (the pool lives on the `@persist` btrfs filesystem): container
-  rootfs volumes are genuine CoW subvolumes (`btrfs subvolume show` shows a real `Parent UUID`) and
-  `incus snapshot create` works. VM images are qcow2 raw on btrfs with CoW disabled (`chattr +C`).
+- Storage pool driver is `btrfs` (`local.incus.storage.driver`, default `btrfs`; the pool lives on
+  the `@persist` btrfs filesystem): container rootfs volumes are genuine CoW subvolumes (`btrfs
+  subvolume show` shows a real `Parent UUID`) and `incus snapshot create` works. VM images are qcow2
+  raw on btrfs with CoW disabled (`chattr +C`). The incus VM test overrides the driver to `dir` and
+  points `local.incus.storage.source` at the ephemeral VM disk.
 
 #### Networking
 
@@ -592,7 +594,46 @@ Confirmed working on real hardware (8 GB board):
   `10.43.1.0/24`), and a test container on 4gb's VPN bridge are all reachable
 - Both hosts report `job=unbound` and `job=wireguard` alongside the node and Incus scrape jobs
 
+### Incus config VM test (not in `nix flake check`)
+
+`packages.aarch64-linux.incus-config-vm` is the self-contained NixOS VM test for the incus layer,
+sitting next to the 8ar.2 decision to keep CI eval-only plus deploy-time `verify-host.sh`: it is a
+package rather than a flake check and runs only when the incus wiring changes. Inside the VM a real
+incus daemon (preseeded by `modules/incus` with a `dir` pool) imports a tiny NixOS test image and
+applies the generated terranix workload configs from the pinned `nix-workloads` flake input to
+throwaway instances. It asserts:
+
+- `modules/incus/profiles.nix` as written: `default` carries root disk + NIC only, `container` is
+  hard-capped at `memoryMiB / 2` (also checked in the container cgroup), `vm` at `3/4`, and stacking
+  `default` + `container` + `vpn` merges to the VPN bridge with the container limits.
+- `incusbr-vpn` exists with the declared subnet from `modules/incus/vpn-bridge.nix`
+  (`10.43.0.1/24`, `nat = false`, no IPv6), and generated NICs get their declared static addresses
+  from that subnet.
+- Generated custom volumes attach at the declared paths, survive an instance restart, and carry
+  their `snapshots.*` policy keys; the stateful `step-ca` instance's instance-level snapshot policy
+  validates on apply too.
+- Device semantics: the generated `unix-char` device lands a stub host char node at `/dev/ttyACM0`
+  with mode `0666`; a `ConditionPathExists=/dev/ttyACM0`-gated unit runs when the device is present
+  and is skipped when absent; the generated macvlan `eth1` works on the dummy `end0`; and the
+  generated dev `proxy` device forwards from host `:443` to its declared connect target.
+- `nix-workloads` `limits.memory`, `limits.memory.swap` and `limits.memory.oom_priority` land on the
+  generated instance configs, and every generated homelab config applies cleanly; the test cleans up
+  all instances and volumes it created.
+
+Run it with:
+
+```bash
+nix build .#packages.aarch64-linux.incus-config-vm --print-build-logs
+```
+
+From macOS this builds and runs through the aarch64-linux linux-builder; under TCG it ran in about
+10 minutes, while a KVM-capable Linux builder/CI runs it fast. It is not part of `nix flake check`
+for that reason.
+
 Pre-flight tested from macOS (not on the Pi):
+
+- `nix build .#packages.aarch64-linux.incus-config-vm` passed end to end on the macOS linux-builder
+  (TCG, ~604s), including cleanup with no test instances or volumes left behind
 
 - sops decrypts `secrets/*.yaml` via the SSH-key-derived age identity (devshell
   `SOPS_AGE_KEY_CMD`); the shared ACME file yields `GODADDY_API_KEY` / `GODADDY_API_SECRET`

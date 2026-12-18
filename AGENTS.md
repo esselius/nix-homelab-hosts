@@ -47,6 +47,12 @@ flow, which this repo no longer wraps.
   `nixos-hardware-kernel` inputs once the 6.18.65 kernel is cached.
 - `modules/nixpkgs-compat.nix` works around the ncurses 6.6 case-hack terminfo
   path when building from the case-insensitive macOS store.
+- `tests/incus-config-vm.nix` (`packages.aarch64-linux.incus-config-vm`) is a
+  slow NixOS VM test for the incus layer that applies the generated workload
+  configs from the pinned `nix-workloads` flake input. It is deliberately a
+  package, not a flake check; run it when incus wiring changes. Production
+  keeps `local.incus.storage.driver = "btrfs"`; only the test overrides it to
+  `dir`.
 - Bump the `pi5` flake input deliberately (`nix flake update pi5`); a
   `nixos-hardware` bump there can trigger a long local vendor-kernel build.
 - This repo documents *why*, not just what: keep the README's decisions ledger,

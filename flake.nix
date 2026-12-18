@@ -37,6 +37,14 @@
       url = "github:esselius/nixos-raspberry-pi-5/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Generated workload infra configs (terraform/* rendered by terranix) used
+    # by the incus-config-vm test package. Pinned like any other input so the
+    # test sees the workload contract this host layer is checked against.
+    nix-workloads = {
+      url = "github:esselius/nix-workloads";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -167,6 +175,17 @@
       };
 
       images.rpi5-bootstrap = self.nixosConfigurations."rpi5-bootstrap".config.system.build.sdImage;
+
+      # Slow VM test for the incus layer, deliberately a package rather than a
+      # flake check: it boots a VM with nested incus containers (TCG-slow on
+      # the macOS linux-builder, fast on KVM). Build on Linux or from macOS
+      # via the linux-builder: nix build .#packages.aarch64-linux.incus-config-vm
+      packages = {
+        aarch64-darwin = { };
+        aarch64-linux = {
+          incus-config-vm = import ./tests/incus-config-vm.nix { inherit nixpkgs inputs; };
+        };
+      };
 
       # The same shell and formatter on both systems: secrets editing (`task
       # secrets:edit`) runs `nix develop`, so a Linux machine driving the Pis
