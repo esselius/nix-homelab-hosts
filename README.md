@@ -328,6 +328,24 @@ Unbound and WireGuard exporters (`modules/dns.nix`, `modules/wireguard.nix`) run
 are scraped by the same agent (`job=unbound`, `job=wireguard`), adding query/cache/rcode and peer
 handshake/transfer series to the host dashboards.
 
+Three project-specific collectors write into the same node_exporter textfile directory
+(`/run/node_exporter/textfile`, helper in `modules/lib.nix`) and are shipped with the node metrics
+on both hosts:
+
+- `modules/zram.nix` enables zram swap (`zstd`, 50% of RAM). Its `zram-metrics` collector (every
+  30s) publishes `node_zram_*` from `/sys/block/zram0/mm_stat`: original vs compressed data bytes,
+  RAM held/limit/peak, same and huge pages, and pages compacted.
+- `modules/cgroup-metrics.nix` runs the `cgroup-memory-metrics` collector (every 30s), publishing
+  `node_cgroup_memory_*` per incus container cgroup (`lxc.payload.*`): current/peak/hard-limit
+  memory and swap, anon/file/kernel breakdown, workingset refault counters, pgfault/pgscan/pgsteal,
+  and the OOM and watermark event counters - the per-instance memory detail the Incus metrics
+  endpoint does not expose.
+- `modules/nvme-wear.nix` runs the `nvme-wear` collector (hourly) on `/dev/nvme0n1` via
+  `smartctl -j`, publishing `node_nvme_*`: vendor wear estimate (`percentage_used`), available
+  spare and its threshold, bytes read/written from SMART data units, power-on hours and cycles,
+  unsafe shutdowns, media/error-log counters, the critical-warning bitmask, and temperature. On a
+  device without usable SMART data it writes `node_nvme_supported 0` instead of failing.
+
 Requires a `monitoring` record in the network zone (the workload repo) pointing at the monitoring
 instance; until then the DNS name will not resolve.
 
