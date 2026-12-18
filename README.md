@@ -95,6 +95,16 @@ toggles) live in `modules/site.nix` and are wired in with `mkDefault`.
   directly. Here `parent` is the *host* uplink, which is `end0` on the Pi 5 vendor kernel/DTB
   (`wld0` is wireless) - **not** `eth0`; confirm per board.
 
+> **Access plane (planned, not yet implemented - 2026-12-18):** split
+> `int.esselius.dev` (internal service discovery) from `ext.esselius.dev`
+> (VPN/LAN-only client access), serve both from generated zones on both hosts,
+> and put the ingress and access resolver behind a LAN keepalived VRRP VIP so
+> the workload backplane is no longer routed from VPN. Design, decisions and
+> rollout: [docs/access-plane.md](docs/access-plane.md) (`homelab-akq`);
+> workload/dev side: `nix-workloads` `docs/access-plane.md`
+> (`nix-workloads-lat`). The current sections below still describe the
+> implemented per-host-subnet + host-Unbound/Incus-AXFR setup.
+
 #### Profiles & resource limits
 
 - `default` carries connectivity + storage only (NIC + root disk), no limits.
@@ -405,6 +415,9 @@ instance; until then the DNS name will not resolve.
 | Incus metrics | Alloy scrapes Incus `/1.0/metrics` (`local.incus.metrics`, loopback-only, unauthenticated), applied by `incus-runtime-config` | per-instance CPU/mem/disk/network with no firewall hole or metrics client cert; the listener is only exposed where a collector runs, and a deploy applies it without restarting incus |
 | Metrics exporters | Unbound + WireGuard exporters, loopback-only, scraped by Alloy | query/cache/rcode and handshake/transfer visibility without exposing another listener on the LAN or `wg0` |
 | Shared site config | `modules/site.nix` (`local.site`) + `mkDefault` | the VPN server identity, DNS zone/bootstrap records, UI client cert and monitoring/TLS toggles must agree across the pair; keeping them in one place removes duplicated host config and the risk of the two hosts drifting apart |
+| Access plane (planned) | LAN keepalived VRRP VIP on `end0` + host ingress; VPN/LAN clients use only `ext.esselius.dev` -> VIP; `int.esselius.dev` stays internal-only | a WG VIP cannot fail over with the ASUS router's static per-peer AllowedIPs, whereas a LAN VIP moves by ARP; keeping the backplane unrouted from VPN removes direct instance exposure and decouples clients from placement. See `docs/access-plane.md`; `homelab-akq` |
+| DNS split (planned) | generated `int` (internal) and `ext` (client access) zones on both hosts; no Incus AXFR, no default-host forwarding, no static bootstrap duplicates | generated zones from the service catalog remove the 8gb->4gb forwarding/default-host dependency and the duplicated `cache`/`monitoring`/SRV records; both hosts answer independently. See `docs/access-plane.md`; `homelab-akq` |
+| Dev access parity (planned) | keep Colima; dev VIP = Colima VM address; `ext.dev.esselius.dev` via a macOS scoped resolver; no `/etc/hosts` | the current AXFR trial + managed `/etc/hosts` block diverges from production DNS and access names; the same zone split and ingress model runs in dev without routing into the dev subnets. See `docs/access-plane.md`; `nix-workloads-lat` |
 | Persistent journald | `services.journald.settings.Journal.Storage = "persistent"` in `modules/storage.nix` | journald's `auto` never creates `/var/log/journal`, so with impermanence the journal stays volatile and boot history vanishes on reboot; Alloy ships the journal to Loki, so this keeps the log pipeline's history too |
 | Issue tracking | `bd` (beads) in the dev shell; `.beads/` config/hooks committed, GitHub Dolt remote as the backend | git-native, dependency-aware tracker that an agent can drive offline from the CLI; `bd sync` pushes/pulls issue data over the GitHub repo, and the retired JSONL snapshot no longer needs committing alongside code |
 
@@ -690,3 +703,7 @@ The longer-horizon work - NVMe-only boot and mainline-kernel re-evaluation (now 
 in beads instead of duplicated here. Run
 `bd list --label readme-scan` (or `bd ready`) from the dev shell; each issue carries its README
 source and acceptance criteria.
+
+The planned access-plane redesign (LAN VIP, `ext.esselius.dev`, split DNS,
+ingress, dev parity) is documented in
+[docs/access-plane.md](docs/access-plane.md) and tracked as `homelab-akq`.

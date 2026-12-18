@@ -65,6 +65,10 @@ flow, which this repo no longer wraps.
   config/hooks are tracked, and `issues.jsonl` is retired — sync with
   `bd sync`, and a fresh clone runs `bd bootstrap` (not `bd init
   --from-jsonl`).
+- Access-plane direction (LAN VIP, `ext.esselius.dev`, split DNS, ingress, dev
+  parity) lives in `docs/access-plane.md` and beads epic `homelab-akq`; keep
+  the README "planned" note and the doc in sync, and do not add more per-host
+  DNS/bootstrap duplicates while it is being implemented.
 - Run `task fmt` and `nix flake check` before committing. `nix fmt` (and
   `task fmt`) formats the tree via the flake formatter; `nix flake check` covers
   `checks.eval-all`, `checks.fmt`, and `checks.shellcheck`.
