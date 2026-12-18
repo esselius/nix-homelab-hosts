@@ -18,12 +18,25 @@ flow, which this repo no longer wraps.
   and `preseed.nix` is the only place that assembles the preseed value.
   Settings that must be applied without an incus restart go through
   `modules/incus/runtime.nix` (`incus config set`) instead of the preseed.
-- Values shared by both permanent hosts (VPN server identity, DNS zone and
-  bootstrap records, TLS/monitoring toggles) live in `modules/site.nix` as
-  `local.site`, wired in with `mkDefault`.
-- Hosts (`hosts/*.nix`) tune only `local.incus.{network,guest,tls,dnsAddress,metrics}`,
-  `local.wireguard`, `local.dns`, plus `networking.hostName` / `stateVersion`;
-  everything else belongs in `modules/`.
+- There are two shared-value namespaces - do not confuse them:
+  - `site.*` (`modules/ssh-access.nix`) is the SSH/access policy shared by
+    every host *including* the bootstrap installer: `site.sshPublicKey` and
+    `site.permitRootLogin`. Change SSH policy here, not in `local.site`.
+  - `local.site.*` (`modules/site.nix`) is shared main-host infrastructure
+    (VPN server identity, DNS zone and bootstrap records, TLS/monitoring
+    toggles), wired into the per-concern modules with `mkDefault`.
+- Permanent hosts (`hosts/*.nix`) tune only
+  `local.incus.{network,guest,tls,dnsAddress,metrics}`, `local.wireguard`,
+  `local.dns`, plus `networking.hostName` / `stateVersion`; everything else
+  belongs in `modules/`.
+- The `rpi5-bootstrap` installer is *not* under `hosts/`; it is assembled in
+  `flake.nix` via `pi5.lib.mkPi5Installer` (plus `extraModules` such as
+  `modules/ssh-access.nix` and overrides like
+  `site.permitRootLogin = "prohibit-password"` for nixos-anywhere's root-SSH
+  requirement on installer variants). Installer-specific settings (getty
+  autologin, packages, image layout) come from the `pi5` input's
+  `modules/installer.nix` options, so the permanent-host rule above does not
+  apply to it.
 - `modules/storage.nix` adds project-specific persistence via
   `pi5.impermanence.extraDirectories` (`/var/lib/incus`, `/var/lib/unbound`) and
   opts the reference hosts into snapshots. Generic persistence, fstrim, scrub,
