@@ -75,6 +75,9 @@
         ./modules/monitoring-agent.nix
         ./modules/cgroup-metrics.nix
         ./modules/nvme-wear.nix
+        # chrony instead of the pi5-pinned timesyncd (see the module header).
+        ./modules/timesync.nix
+        ./modules/chrony-metrics.nix
         ./modules/nix-cache.nix
         ./modules/pki.nix
         # Project-specific persistence additions only; the Pi 5 boot/storage

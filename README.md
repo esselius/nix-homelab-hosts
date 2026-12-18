@@ -303,6 +303,34 @@ is wired over the direct peer (`10.42.0.0/24` <-> `10.42.1.0/24` and `10.43.0.0/
 `10.43.1.0/24`); the default `incusbr0` bridges NAT cross-host traffic to the source host's WG
 address, while VPN bridges preserve it.
 
+### Time synchronization (chrony)
+
+`modules/timesync.nix` replaces the systemd-timesyncd that the `pi5` input pins with **chrony** on
+both permanent hosts. Sources are `time.cloudflare.com` and `time.google.com` plus the NixOS pool as
+fallback (`maxsources 2`) - deliberately public, because nothing on the LAN serves NTP yet (the
+router does not, and no workload runs chrony). When an internal source exists (the offline-mode
+goal), swap the fixed servers and keep the pool as fallback only.
+
+Why chrony over timesyncd: explicit source control, a drift estimate that survives reboots
+(`/var/lib/chrony` is persisted through impermanence - the Pi 5 has no RTC, so without it every
+boot started convergence from scratch), immediate stepping of the unset boot clock
+(`makestep.threshold = 1.0`), richer data for monitoring, and the option to serve time to the incus
+bridges later. `/var/lib/systemd/timesync` is no longer persisted.
+
+Offline behavior: with the internet down, chronyd free-runs on the persisted drift estimate
+(minutes-level error over days); a host booted offline starts with an unset clock that jumps
+forward on the first good measurement. NTS is deliberately not enabled - plain UDP/123 keeps the
+failure surface small for a homelab threat model.
+
+`modules/chrony-metrics.nix` publishes the offset/drift the timesyncd setup never exposed as
+`node_chrony_*` textfile metrics (1min interval): system-time offset (seconds, negative = fast),
+frequency error (ppm), stratum, reachable/synced source counts, and the age of the last accepted
+measurement. Suggested alerts live with the monitoring workload's alert rules.
+
+Guest policy: incus guests share the host kernel clock, so their own timesyncd is a no-op - host
+time is the guest policy. Nothing to configure per guest; the workload-side base-image NTP
+settings remain in nix-workloads.
+
 ### Monitoring (Grafana Alloy)
 
 `modules/monitoring-agent.nix` (opt-in via `local.monitoringAgent`; enabled on both Pis) runs
@@ -371,6 +399,7 @@ instance; until then the DNS name will not resolve.
 | Cross-host instance routing | direct-peer `allowedIPs` carry `10.42.0.0/24` <-> `10.42.1.0/24` and `10.43.0.0/24` <-> `10.43.1.0/24` | routes over the LAN direct peer (no router dependency); default-bridge traffic stays NATed, while VPN-bridge traffic keeps real source IPs |
 | Secrets | sops-nix, age to host SSH keys + the Mac's SSH key | matches `konfig`; no long-lived shared age key stored on the Pis |
 | Monitoring agent | Grafana Alloy (`local.monitoringAgent`), node metrics + journal to `monitoring.int.esselius.dev` | self-hosted metrics/logs; reuses the `int.esselius.dev` split DNS so it is outbound-only |
+| Time sync | chrony (`modules/timesync.nix`) replacing the `pi5`-pinned systemd-timesyncd | explicit sources + pool fallback, persisted drift estimate (no RTC on the Pi 5), immediate boot stepping, `node_chrony_*` offset/drift metrics, and the option to serve time to the bridges later for the offline-mode goal; sources stay public until an internal NTP server exists |
 | Incus metrics | Alloy scrapes Incus `/1.0/metrics` (`local.incus.metrics`, loopback-only, unauthenticated), applied by `incus-runtime-config` | per-instance CPU/mem/disk/network with no firewall hole or metrics client cert; the listener is only exposed where a collector runs, and a deploy applies it without restarting incus |
 | Metrics exporters | Unbound + WireGuard exporters, loopback-only, scraped by Alloy | query/cache/rcode and handshake/transfer visibility without exposing another listener on the LAN or `wg0` |
 | Shared site config | `modules/site.nix` (`local.site`) + `mkDefault` | the VPN server identity, DNS zone/bootstrap records, UI client cert and monitoring/TLS toggles must agree across the pair; keeping them in one place removes duplicated host config and the risk of the two hosts drifting apart |
