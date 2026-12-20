@@ -26,6 +26,21 @@
         root SSH on the installer") for the full explanation.
       '';
     };
+
+    extraPublicKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [
+        # The rex dev VM (dev@peteresselius-dev), so deploys and
+        # verification can run from it without the owner's agent being
+        # forwarded. Revoke by removing this entry and redeploying.
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEN4e2hQMhpHo9T1cMeoaxkfnlBCP7xCgiVw5NPIap8d dev@peteresselius-dev"
+      ];
+      description = ''
+        Keys authorized in addition to site.sshPublicKey for root and the
+        admin user on every host. Keep deliberate and few: each entry is
+        permanent root/admin access.
+      '';
+    };
   };
 
   config = {
@@ -44,13 +59,16 @@
     # runtime `passwd`/`useradd` that would be lost on the next boot anyway).
     users.mutableUsers = false;
 
-    users.users.root.openssh.authorizedKeys.keys = [ config.site.sshPublicKey ];
+    users.users.root.openssh.authorizedKeys.keys = [
+      config.site.sshPublicKey
+    ]
+    ++ config.site.extraPublicKeys;
 
     users.users.admin = {
       isNormalUser = true;
       description = "admin";
       extraGroups = [ "wheel" ];
-      openssh.authorizedKeys.keys = [ config.site.sshPublicKey ];
+      openssh.authorizedKeys.keys = [ config.site.sshPublicKey ] ++ config.site.extraPublicKeys;
     };
   };
 }
