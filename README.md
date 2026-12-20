@@ -477,7 +477,8 @@ incus remote add rpi5-8gb https://rpi5-8gb.x.esselius.dev:8443
 ### Update + rollback
 
 Root SSH login is disabled on the main systems (`PermitRootLogin = "no"`, `modules/ssh-access.nix`)
-- day-to-day access is via `admin` (passwordless `sudo`):
+- day-to-day access is via `admin` (passwordless `sudo`). `admin` also trusts the dev guest's
+outbound key (`site.adminSshPublicKeys`); root keeps only `site.sshPublicKey`:
 
 ```bash
 nix flake update          # deliberate bumps only

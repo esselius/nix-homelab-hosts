@@ -20,8 +20,9 @@ flow, which this repo no longer wraps.
   `modules/incus/runtime.nix` (`incus config set`) instead of the preseed.
 - There are two shared-value namespaces - do not confuse them:
   - `site.*` (`modules/ssh-access.nix`) is the SSH/access policy shared by
-    every host *including* the bootstrap installer: `site.sshPublicKey` and
-    `site.permitRootLogin`. Change SSH policy here, not in `local.site`.
+    every host *including* the bootstrap installer: `site.sshPublicKey`,
+    `site.adminSshPublicKeys`, and `site.permitRootLogin`. Change SSH policy
+    here, not in `local.site`.
   - `local.site.*` (`modules/site.nix`) is shared main-host infrastructure
     (VPN server identity, DNS zone and bootstrap records, TLS/monitoring
     toggles), wired into the per-concern modules with `mkDefault`.
