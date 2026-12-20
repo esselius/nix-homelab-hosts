@@ -37,8 +37,8 @@ case "$cmd" in
   'systemctl is-active --quiet incus-runtime-config.service') exit 0 ;;
   'incus network show incusbr0 >/dev/null 2>&1') exit 0 ;;
   'incus network show incusbr-vpn >/dev/null 2>&1') exit 0 ;;
-  'nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade') echo 'ip saddr 10.43.0.0/24 masquerade' ;;
-  "curl -fsS --max-time 5 'http://127.0.0.1:9100/1.0/metrics' >/dev/null") echo '# HELP incus_up 1' ;;
+  'sudo -n nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade') echo 'ip saddr 10.43.0.0/24 masquerade' ;;
+  "curl -fsSk --max-time 5 'https://127.0.0.1:9100/1.0/metrics' >/dev/null") echo '# HELP incus_up 1' ;;
   'resolvectl query '\''rpi5-test.int.esselius.dev'\'' >/dev/null') echo 'rpi5-test.int.esselius.dev 300 IN A 192.168.50.80' ;;
   'nixos-version') echo '26.11.20261008.e7439b6' ;;
   'readlink /run/current-system') echo "$MOCK_CURRENT_SYSTEM" ;;

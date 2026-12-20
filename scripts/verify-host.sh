@@ -147,7 +147,8 @@ if [ "$(get_flag vpn)" = "1" ]; then
   fi
   # The uplink-scoped masquerade is what gives VPN-bridge instances internet
   # egress (see modules/incus/vpn-bridge.nix); a missing table silently drops it.
-  if run "nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade"; then
+  # nft reads require root; admin has passwordless sudo.
+  if run "sudo -n nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade"; then
     ok "VPN bridge masquerade rule present"
   else
     bad "nftables table incus-vpn-nat is missing (VPN bridge has no egress)"
@@ -164,7 +165,10 @@ fi
 
 if [ "$(get_flag metrics)" = "1" ]; then
   metrics_address="$(get_flag metricsAddress || true)"
-  if run "curl -fsS --max-time 5 'http://${metrics_address:-127.0.0.1:9100}/1.0/metrics' >/dev/null"; then
+  # Incus serves /1.0/metrics over HTTPS with its own server certificate (see
+  # README "Monitoring" and modules/incus/runtime.nix); the loopback listener
+  # is unauthenticated, so skip certificate verification.
+  if run "curl -fsSk --max-time 5 'https://${metrics_address:-127.0.0.1:9100}/1.0/metrics' >/dev/null"; then
     ok "Incus metrics endpoint answers on $metrics_address"
   else
     bad "Incus metrics endpoint does not answer on $metrics_address"
