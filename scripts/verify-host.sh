@@ -28,7 +28,14 @@ admin="${3:-admin}"
 expected_system="${4:-}"
 cache_url="${CACHE_URL:-https://cache.int.esselius.dev/homelab}"
 
-ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$admin@$target")
+# <target> may already include the user ("admin@rpi5-8gb"); only prepend
+# $admin when it does not.
+case "$target" in
+*@*) dest="$target" ;;
+*) dest="$admin@$target" ;;
+esac
+
+ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$dest")
 fail=0
 
 run() {
@@ -49,7 +56,7 @@ warn() {
 }
 
 if ! run true >/dev/null 2>&1; then
-  echo "FAIL: cannot ssh to $admin@$target ($host)" >&2
+  echo "FAIL: cannot ssh to $dest ($host)" >&2
   exit 1
 fi
 
