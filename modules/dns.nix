@@ -90,87 +90,99 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    services.unbound = {
-      enable = true;
-      # unbound-checkconf runs in the build sandbox, where the control
-      # certificates that `unbound-control-setup` creates at start do not
-      # exist. With remote control enabled it therefore rejects a valid config;
-      # unbound itself still validates the config on startup.
-      checkconf = false;
-      # The host's systemd-resolved is configured below; don't also rewrite
-      # /etc/resolv.conf through resolvconf.
-      resolveLocalQueries = false;
+  config = lib.mkMerge [
+    {
+      # Without a source for the internal zone, Unbound serves it as empty
+      # static data and split DNS silently resolves nothing internal.
+      assertions = [
+        {
+          assertion = !cfg.enable || cfg.coredns != null || cfg.incusPrimary != null;
+          message = "local.dns.enable requires either local.dns.incusPrimary (AXFR secondary) or local.dns.coredns (forwarder).";
+        }
+      ];
+    }
+    (lib.mkIf cfg.enable {
+      services.unbound = {
+        enable = true;
+        # unbound-checkconf runs in the build sandbox, where the control
+        # certificates that `unbound-control-setup` creates at start do not
+        # exist. With remote control enabled it therefore rejects a valid config;
+        # unbound itself still validates the config on startup.
+        checkconf = false;
+        # The host's systemd-resolved is configured below; don't also rewrite
+        # /etc/resolv.conf through resolvconf.
+        resolveLocalQueries = false;
 
-      settings = {
-        server = {
-          interface = cfg.listenAddresses;
-          # Per-query-type/cache stats for the DNS dashboard.
-          extended-statistics = true;
-          access-control = [
-            "127.0.0.0/8 allow"
-          ]
-          ++ lib.optional config.local.wireguard.enable "${config.local.wireguard.vpnSubnet} allow";
-          # The private zone is intentionally unsigned/insecure.
-          domain-insecure = zone;
-          local-zone = map (name: "${name}.${zone} static") (bootstrapNames ++ srvNames);
-          local-data =
-            map (name: ''"${name}.${zone} 300 IN A ${cfg.bootstrap.${name}}"'') bootstrapNames
-            ++ map (name: ''"${name}.${zone} 300 IN SRV ${cfg.srv.${name}}"'') srvNames;
-        };
+        settings = {
+          server = {
+            interface = cfg.listenAddresses;
+            # Per-query-type/cache stats for the DNS dashboard.
+            extended-statistics = true;
+            access-control = [
+              "127.0.0.0/8 allow"
+            ]
+            ++ lib.optional config.local.wireguard.enable "${config.local.wireguard.vpnSubnet} allow";
+            # The private zone is intentionally unsigned/insecure.
+            domain-insecure = zone;
+            local-zone = map (name: "${name}.${zone} static") (bootstrapNames ++ srvNames);
+            local-data =
+              map (name: ''"${name}.${zone} 300 IN A ${cfg.bootstrap.${name}}"'') bootstrapNames
+              ++ map (name: ''"${name}.${zone} 300 IN SRV ${cfg.srv.${name}}"'') srvNames;
+          };
 
-        auth-zone = lib.optional (cfg.incusPrimary != null) {
-          name = zone;
-          primary = cfg.incusPrimary;
-          zonefile = "${config.services.unbound.stateDir}/${cfg.zone}.zone";
-          for-downstream = true;
-        };
-
-        # The exporter talks to Unbound over the local TLS control channel.
-        remote-control.control-enable = true;
-
-        forward-zone =
-          lib.optional (cfg.incusPrimary == null && cfg.coredns != null) {
+          auth-zone = lib.optional (cfg.incusPrimary != null) {
             name = zone;
-            forward-addr = cfg.coredns;
-          }
-          ++ [
-            {
-              name = ".";
-              forward-addr = cfg.upstreams;
+            primary = cfg.incusPrimary;
+            zonefile = "${config.services.unbound.stateDir}/${cfg.zone}.zone";
+            for-downstream = true;
+          };
+
+          # The exporter talks to Unbound over the local TLS control channel.
+          remote-control.control-enable = true;
+
+          forward-zone =
+            lib.optional (cfg.incusPrimary == null && cfg.coredns != null) {
+              name = zone;
+              forward-addr = cfg.coredns;
             }
-          ];
+            ++ [
+              {
+                name = ".";
+                forward-addr = cfg.upstreams;
+              }
+            ];
+        };
       };
-    };
 
-    # Unbound's own query/cache/rcode metrics, scraped by the local Alloy
-    # agent and shipped to VictoriaMetrics. Loopback-only, like the Incus
-    # metrics listener.
-    services.prometheus.exporters.unbound = {
-      enable = true;
-      listenAddress = "127.0.0.1";
-    };
-
-    # Route only the internal zone to the host resolver. Public names keep
-    # using the normal per-link resolvers, so a broken Unbound or CoreDNS does
-    # not take the host's internet access down.
-    services.resolved = {
-      enable = true;
-      settings.Resolve = {
-        DNS = [ "127.0.0.1" ];
-        Domains = [ "~${cfg.zone}" ];
-        LLMNR = false;
-        MulticastDNS = false;
+      # Unbound's own query/cache/rcode metrics, scraped by the local Alloy
+      # agent and shipped to VictoriaMetrics. Loopback-only, like the Incus
+      # metrics listener.
+      services.prometheus.exporters.unbound = {
+        enable = true;
+        listenAddress = "127.0.0.1";
       };
-    };
 
-    # Bind the WireGuard address only after wg0 exists. Start after Incus has
-    # been told to serve the zone, but do not require it: the zonefile lives
-    # under /var/lib/unbound, which is persisted (modules/storage.nix), so a
-    # cached copy still loads if Incus is down.
-    systemd.services.unbound.after =
-      lib.optional (config.local.incus.dnsAddress != null) "incus-runtime-config.service"
-      ++ lib.optional config.local.wireguard.enable "wireguard-wg0.service";
-    systemd.services.unbound.wants = lib.optional config.local.wireguard.enable "wireguard-wg0.service";
-  };
+      # Route only the internal zone to the host resolver. Public names keep
+      # using the normal per-link resolvers, so a broken Unbound or CoreDNS does
+      # not take the host's internet access down.
+      services.resolved = {
+        enable = true;
+        settings.Resolve = {
+          DNS = [ "127.0.0.1" ];
+          Domains = [ "~${cfg.zone}" ];
+          LLMNR = false;
+          MulticastDNS = false;
+        };
+      };
+
+      # Bind the WireGuard address only after wg0 exists. Start after Incus has
+      # been told to serve the zone, but do not require it: the zonefile lives
+      # under /var/lib/unbound, which is persisted (modules/storage.nix), so a
+      # cached copy still loads if Incus is down.
+      systemd.services.unbound.after =
+        lib.optional (config.local.incus.dnsAddress != null) "incus-runtime-config.service"
+        ++ lib.optional config.local.wireguard.enable "wireguard-wg0.service";
+      systemd.services.unbound.wants = lib.optional config.local.wireguard.enable "wireguard-wg0.service";
+    })
+  ];
 }

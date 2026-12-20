@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   ...
 }:
 let
@@ -60,51 +61,74 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    # Trusted so incus traffic on this bridge isn't dropped by the NixOS firewall.
-    networking.firewall.trustedInterfaces = [ cfg.bridge ];
-
-    local.incus.spec.networks = lib.mkAfter [
-      {
-        name = cfg.bridge;
-        type = "bridge";
-        # nat = false is deliberate: an incus bridge with NAT masquerades
-        # instance traffic leaving via *any* non-bridge interface (including
-        # wg0), which rewrites instance source IPs on the VPN path and breaks
-        # inbound VPN-client -> instance connections. Internet egress is served
-        # by the uplink-scoped masquerade below instead, leaving wg0 untouched.
-        config = {
-          "ipv4.address" = cfg.ipv4;
-          "ipv4.nat" = "false";
-          "ipv6.address" = "none";
-        };
-      }
-    ];
-
-    # Applied alongside `default` (`-p default -p vpn`): same device key eth0,
-    # so this overrides `default`'s bridged NIC onto the VPN bridge.
-    local.incus.spec.profiles = lib.mkAfter [
-      {
-        name = "vpn";
-        description = "Attach instances to the WireGuard-reachable bridge";
-        devices.eth0 = {
-          type = "nic";
-          network = cfg.bridge;
-          name = "eth0";
-        };
-      }
-    ];
-
-    # Internet egress for the VPN bridge, scoped to the uplink only so the VPN
-    # path keeps real instance source IPs (see the network's nat = false note).
-    networking.nftables.tables."incus-vpn-nat" = {
-      family = "ip";
-      content = ''
-        chain postrouting {
-          type nat hook postrouting priority srcnat; policy accept;
-          ip saddr ${vpnSubnet} oifname "${cfg.uplink}" masquerade
+  config = lib.mkMerge [
+    {
+      # Invariants that must hold even when the bridge is disabled, otherwise a
+      # half-configured dnsZone/vpn pair is silently dropped.
+      assertions = [
+        {
+          # dnsZone is only applied when both halves are on:
+          # modules/incus/runtime.nix gates the `incus network set` on the vpn
+          # bridge *and* Incus's built-in DNS server.
+          assertion = cfg.dnsZone == null || (cfg.enable && config.local.incus.dnsAddress != null);
+          message = "local.incus.network.vpn.dnsZone requires local.incus.network.vpn.enable and local.incus.dnsAddress, or the zone forward is silently skipped.";
         }
-      '';
-    };
-  };
+        {
+          # The bridge is reachable over the host's wg0 (README "WireGuard
+          # VPN"); without the WireGuard client there is no VPN path to it.
+          # Guarded on the option being declared: the incus-config-vm test
+          # composes modules/incus alone, without the host WireGuard layer.
+          assertion = !cfg.enable || !(options ? local.wireguard.enable) || config.local.wireguard.enable;
+          message = "local.incus.network.vpn.enable requires local.wireguard.enable (the bridge is reachable over wg0).";
+        }
+      ];
+    }
+    (lib.mkIf cfg.enable {
+      # Trusted so incus traffic on this bridge isn't dropped by the NixOS firewall.
+      networking.firewall.trustedInterfaces = [ cfg.bridge ];
+
+      local.incus.spec.networks = lib.mkAfter [
+        {
+          name = cfg.bridge;
+          type = "bridge";
+          # nat = false is deliberate: an incus bridge with NAT masquerades
+          # instance traffic leaving via *any* non-bridge interface (including
+          # wg0), which rewrites instance source IPs on the VPN path and breaks
+          # inbound VPN-client -> instance connections. Internet egress is served
+          # by the uplink-scoped masquerade below instead, leaving wg0 untouched.
+          config = {
+            "ipv4.address" = cfg.ipv4;
+            "ipv4.nat" = "false";
+            "ipv6.address" = "none";
+          };
+        }
+      ];
+
+      # Applied alongside `default` (`-p default -p vpn`): same device key eth0,
+      # so this overrides `default`'s bridged NIC onto the VPN bridge.
+      local.incus.spec.profiles = lib.mkAfter [
+        {
+          name = "vpn";
+          description = "Attach instances to the WireGuard-reachable bridge";
+          devices.eth0 = {
+            type = "nic";
+            network = cfg.bridge;
+            name = "eth0";
+          };
+        }
+      ];
+
+      # Internet egress for the VPN bridge, scoped to the uplink only so the VPN
+      # path keeps real instance source IPs (see the network's nat = false note).
+      networking.nftables.tables."incus-vpn-nat" = {
+        family = "ip";
+        content = ''
+          chain postrouting {
+            type nat hook postrouting priority srcnat; policy accept;
+            ip saddr ${vpnSubnet} oifname "${cfg.uplink}" masquerade
+          }
+        '';
+      };
+    })
+  ];
 }

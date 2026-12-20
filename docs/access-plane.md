@@ -66,10 +66,10 @@ As of 2026-12-18:
   `10.43.1.0/24` on `rpi5-4gb`) with `ipv4.nat = false` and an uplink-only
   masquerade to `end0`; a workload move changes its `10.43.x` address and the
   zone must follow `ipFor`.
-- Dev runs `scripts/dev-resolver-colima.sh` as a trial stopgap: Unbound in the
-  Colima VM AXFRs the dev Incus zone from `127.0.0.1:1053`, and `dev-access`
-  maps `*.dev.int.esselius.dev` to the VM address in a managed `/etc/hosts`
-  block. There is no route from the Mac into the dev subnets.
+- Dev runs `nix-workloads`' `dev-resolver-colima.sh` as a trial stopgap: Unbound
+  in the Colima VM AXFRs the dev Incus zone from `127.0.0.1:1053`, and
+  `dev-access` maps `*.dev.int.esselius.dev` to the VM address in a managed
+  `/etc/hosts` block. There is no route from the Mac into the dev subnets.
 
 ## Target shape
 
@@ -209,9 +209,9 @@ connected route to it) and there is no VRRP in dev.
 
 - Zones: `int.dev.esselius.dev` for dev guests and
   `ext.dev.esselius.dev` wildcard → dev VM address.
-- `scripts/dev-resolver-colima.sh` stops AXFRing the Incus zone and writes the
-  generated `int.dev` and `ext.dev` zones instead; the bridge DHCP DNS points
-  at the VM resolver. The access view refuses `int.dev`.
+- `nix-workloads`' `dev-resolver-colima.sh` stops AXFRing the Incus zone and
+  writes the generated `int.dev` and `ext.dev` zones instead; the bridge DHCP
+  DNS points at the VM resolver. The access view refuses `int.dev`.
 - The Mac uses a scoped resolver file
   (`/etc/resolver/ext.dev.esselius.dev` → VM address) instead of the managed
   `/etc/hosts` block; `dev-access-up`/`-down`/`-status` manage and verify it
@@ -298,7 +298,7 @@ two-node cluster remains deferred (no quorum tolerance).
 
 - Host epic: `homelab-akq` — `homelab-akq.1` ASUS verification,
   `.2` zone generation, `.3` split resolvers, `.4` keepalived VIP, `.5` ingress,
-  `.6` VPN/backplane removal, `.7` checks/tests, `.8` optional VXLAN.
+  `.6` VPN/backplane removal, `.7` checks + tests, `.8` optional VXLAN.
 - Workload epic: `nix-workloads-lat` — `.1` dev split DNS, `.2` scoped resolver
   and `ext.dev` ingress.
 - Related existing issues: `homelab-7dg.9` (host DNS survives default-host

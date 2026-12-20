@@ -661,10 +661,14 @@ Pre-flight tested from macOS (not on the Pi):
 - GoDaddy DNS-01 against **Let's Encrypt staging**: creds authenticate, the `_acme-challenge`
   TXT record is written and served by GoDaddy's authoritative NS (and deleted); the only snag was
   recursive-resolver propagation lag (fixed via `LEGO_DNS_PROPAGATION_DISABLE_RNS`)
-- `nix flake check` gates: `eval-all`, `fmt`, `shellcheck`, `sops-recipients`, and
-  `verify-host-test` (every `inventory.nix` host must be a recipient in its `.sops.yaml` rule and
+- `nix flake check` gates: `eval-all`, `fmt`, `shellcheck`, `sops-recipients`,
+  `verify-host-test`, `invariants`, and `docs-paths` (every `inventory.nix` host must be a
+  recipient in its `.sops.yaml` rule and
   `secrets/<host>.yaml` metadata; `scripts/verify-host.sh` is exercised against a mocked ssh/nix
-  covering the generation assertion and the conditional VPN/DNS/metrics checks) on both platforms;
+  covering the generation assertion and the conditional VPN/DNS/metrics checks; `invariants`
+  pins hosts/*.nix ↔ permanent `nixosConfigurations` ↔ `inventory.nix` plus the
+  `cidrToNetwork` edge cases; `docs-paths` fails on repo paths referenced in the docs but
+  missing from the tree) on both platforms;
   CI runs the same set on `macos-14` and `ubuntu-24.04-arm`
 - Persistent journald (`Storage=persistent` in `modules/storage.nix`) and the new
   `/var/log/journal` check in `scripts/verify-host.sh` are eval-verified only until the next

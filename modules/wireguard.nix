@@ -112,6 +112,16 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        # A direct peer dials this host at a fixed `host:port`; an ephemeral
+        # listen port changes per boot, so the peer's endpoint would die
+        # silently on the next restart.
+        assertion = cfg.listenPort != null || cfg.extraPeers == [ ];
+        message = "local.wireguard.extraPeers requires a fixed local.wireguard.listenPort.";
+      }
+    ];
+
     sops.secrets.${cfg.privateKeySecret} = {
       sopsFile = cfg.sopsFile;
     };

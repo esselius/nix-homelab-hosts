@@ -72,7 +72,13 @@ flow, which this repo no longer wraps.
   DNS/bootstrap duplicates while it is being implemented.
 - Run `task fmt` and `nix flake check` before committing. `nix fmt` (and
   `task fmt`) formats the tree via the flake formatter; `nix flake check` covers
-  `checks.eval-all`, `checks.fmt`, and `checks.shellcheck`.
+  `checks.eval-all`, `checks.fmt`, `checks.shellcheck`, `checks.sops-recipients`,
+  `checks.verify-host-test`, `checks.invariants` (hosts/*.nix, inventory.nix and
+  cidrToNetwork eval invariants) and `checks.docs-paths` (repo paths referenced
+  by README.md/AGENTS.md/docs must exist). Cross-module invariants (extraPeers
+  needs a fixed listenPort, dns.enable needs coredns/incusPrimary, vpn.dnsZone
+  needs dnsAddress, vpn.enable needs WireGuard) are NixOS `assertions` that the
+  nixosConfigurations pass of `nix flake check` fails on.
 - Never commit plaintext secrets. `secrets/<host>.yaml` is the per-host file
   (WireGuard key) and `secrets/shared/` holds cross-host material (GoDaddy ACME
   credentials); both are sops-encrypted. Edit them only inside `nix develop`

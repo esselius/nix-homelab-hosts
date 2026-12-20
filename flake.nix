@@ -294,6 +294,72 @@
                     shellcheck modules/scripts/*.sh scripts/*.sh
                     touch $out
                   '';
+
+              # Cross-file invariants, evaluated (not built) so the check stays
+              # cheap: every hosts/*.nix is a permanent nixosConfiguration
+              # (bootstrap excluded) and every permanent host has an
+              # inventory.nix entry, and modules/lib.nix's cidrToNetwork
+              # handles the edge cases. Invariants that live inside the module
+              # system (extraPeers needs a fixed listenPort, dns.enable needs
+              # coredns/incusPrimary, vpn.dnsZone needs dnsAddress, vpn.enable
+              # needs WireGuard) are NixOS `assertions`; nixpkgs defers their
+              # check to the toplevel's type, which the nixosConfigurations
+              # pass of `nix flake check` forces.
+              invariants =
+                let
+                  lib = nixpkgs.lib;
+                  sorted = lib.sort (a: b: a < b);
+                  fail = what: ok: if ok then true else throw what;
+                  cidr = (import ./modules/lib.nix { inherit lib; }).cidrToNetwork;
+                  hosts = sorted (lib.attrNames (builtins.removeAttrs self.nixosConfigurations [ "rpi5-bootstrap" ]));
+                  hostFiles = sorted (
+                    lib.mapAttrsToList (name: _type: lib.removeSuffix ".nix" name) (
+                      lib.filterAttrs (name: type: type == "regular" && lib.hasSuffix ".nix" name) (
+                        builtins.readDir ./hosts
+                      )
+                    )
+                  );
+                  inventory = import ./inventory.nix;
+                  inventoryOk = lib.all (host: inventory ? ${host}.ip && inventory ? ${host}.age) (
+                    lib.attrNames inventory
+                  );
+                  results = [
+                    (fail "every hosts/*.nix must be a permanent nixosConfiguration" (hostFiles == hosts))
+                    (fail "every permanent host must have an inventory.nix entry" (
+                      sorted (lib.attrNames inventory) == hosts
+                    ))
+                    (fail "every inventory.nix host must set ip and age" inventoryOk)
+                    (fail "cidrToNetwork '10.43.1.1/24'" (cidr "10.43.1.1/24" == "10.43.1.0/24"))
+                    (fail "cidrToNetwork '0.0.0.0/0'" (cidr "0.0.0.0/0" == "0.0.0.0/0"))
+                    (fail "cidrToNetwork '10.6.0.3/32'" (cidr "10.6.0.3/32" == "10.6.0.3/32"))
+                    (fail "cidrToNetwork must reject a /33 prefix" (!(builtins.tryEval (cidr "10.0.0.0/33")).success))
+                    (fail "cidrToNetwork must reject an out-of-range octet" (
+                      !(builtins.tryEval (cidr "999.0.0.1/24")).success
+                    ))
+                    (fail "cidrToNetwork must reject a bare address" (!(builtins.tryEval (cidr "10.0.0.0")).success))
+                  ];
+                in
+                builtins.deepSeq results (pkgs.runCommand "invariants" { } "touch $out");
+
+              # Docs-path lint (scripts/check-docs.sh): README.md, AGENTS.md and
+              # docs/*.md may only reference repo-local paths that exist, so a
+              # rename/move fails here instead of leaving stale pointers.
+              docs-paths =
+                pkgs.runCommand "docs-paths"
+                  {
+                    src = self;
+                    nativeBuildInputs = [
+                      pkgs.bash
+                      pkgs.coreutils
+                      pkgs.gnugrep
+                      pkgs.gnused
+                    ];
+                  }
+                  ''
+                    cd "$src"
+                    ${pkgs.bash}/bin/bash scripts/check-docs.sh
+                    touch $out
+                  '';
             };
         in
         {

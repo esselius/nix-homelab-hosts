@@ -36,6 +36,18 @@ in
       in
       if prefix > 32 then
         throw "cidrToNetwork: prefix /${toString prefix} out of range in '${cidr}'"
+      else if
+        !lib.all (
+          octet:
+          # The regex above only sees digits, so lib.toInt succeeds for `999`
+          # too - but intToIpv4 would silently wrap it.
+          let
+            v = lib.toInt octet;
+          in
+          v >= 0 && v <= 255
+        ) (lib.splitString "." (builtins.elemAt m 0))
+      then
+        throw "cidrToNetwork: octet out of range in '${cidr}'"
       else
         "${intToIpv4 (ip - mod ip (pow2 (32 - prefix)))}/${toString prefix}";
 

@@ -71,6 +71,9 @@ in
         incus config set core.metrics_address=${lib.escapeShellArg cfg.metrics.address}
         incus config set core.metrics_authentication=false
       ''
+      # The zone forward is skipped unless *both* the bridge and Incus's DNS
+      # server are on; the vpn-bridge assertion makes the half-configured case
+      # an eval error instead of a silent no-op here.
       +
         lib.optionalString
           (cfg.dnsAddress != null && cfg.network.vpn.enable && cfg.network.vpn.dnsZone != null)
