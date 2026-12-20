@@ -384,7 +384,17 @@ on both hosts:
   `smartctl -j`, publishing `node_nvme_*`: vendor wear estimate (`percentage_used`), available
   spare and its threshold, bytes read/written from SMART data units, power-on hours and cycles,
   unsafe shutdowns, media/error-log counters, the critical-warning bitmask, and temperature. On a
-  device without usable SMART data it writes `node_nvme_supported 0` instead of failing.
+  device without usable SMART data it writes `node_nvme_supported 0` instead of failing. It also
+  publishes the derived verdicts: `node_nvme_smart_healthy` (0 on critical warning, media errors,
+  spare below threshold, or a failing overall verdict) and the scheduled-self-test state
+  (`node_nvme_selftest_in_progress`, `node_nvme_selftest_last_result`,
+  `node_nvme_selftest_last_age_hours` per short/long).
+- `modules/smartd.nix` runs smartd on the NVMe with scheduled self-tests (short daily 02:00,
+  long weekly Sunday 04:00). Notifications go to the persistent journal via a `-M exec` "mailer"
+  (no MTA on the hosts), which Alloy ships to Loki; a `smartd` test message is written on every
+  startup so the alert path proves itself after each reboot. Detection is half the story: the
+  failing-device runbook (`docs/failing-device.md`) covers assess/replace/restore end to end
+  (homelab-7dg.3).
 
 Requires a `monitoring` record in the network zone (the workload repo) pointing at the monitoring
 instance; until then the DNS name will not resolve.
@@ -419,6 +429,7 @@ instance; until then the DNS name will not resolve.
 | DNS split (planned) | generated `int` (internal) and `ext` (client access) zones on both hosts; no Incus AXFR, no default-host forwarding, no static bootstrap duplicates | generated zones from the service catalog remove the 8gb->4gb forwarding/default-host dependency and the duplicated `cache`/`monitoring`/SRV records; both hosts answer independently. See `docs/access-plane.md`; `homelab-akq` |
 | Dev access parity (planned) | keep Colima; dev VIP = Colima VM address; `ext.dev.esselius.dev` via a macOS scoped resolver; no `/etc/hosts` | the current AXFR trial + managed `/etc/hosts` block diverges from production DNS and access names; the same zone split and ingress model runs in dev without routing into the dev subnets. See `docs/access-plane.md`; `nix-workloads-lat` |
 | Persistent journald | `services.journald.settings.Journal.Storage = "persistent"` in `modules/storage.nix` | journald's `auto` never creates `/var/log/journal`, so with impermanence the journal stays volatile and boot history vanishes on reboot; Alloy ships the journal to Loki, so this keeps the log pipeline's history too |
+| SMART self-tests | smartd (`modules/smartd.nix`) with short/long NVMe self-tests; alerts to the journal (no MTA), metrics via the `nvme-wear` collector | no RAID: scrub detects and restic restores, so the drive must fail loudly and early (see `docs/failing-device.md`); smartd's test message on every startup keeps the alert path verifiable |
 | Issue tracking | `bd` (beads) in the dev shell; `.beads/` config/hooks committed, GitHub Dolt remote as the backend | git-native, dependency-aware tracker that an agent can drive offline from the CLI; `bd sync` pushes/pulls issue data over the GitHub repo, and the retired JSONL snapshot no longer needs committing alongside code |
 
 ## Playbooks

@@ -131,6 +131,7 @@ flags="$(
       ("dns=" + toString c.local.dns.enable)
       ("zone=" + c.local.dns.zone)
       ("bootstrap=" + (head (attrNames c.local.dns.bootstrap)))
+      ("smartd=" + toString c.services.smartd.enable)
     ]' 2>/dev/null || true
 )"
 
@@ -194,6 +195,21 @@ if [ "$(get_flag dns)" = "1" ]; then
     ok "$dns_name resolves through the host resolver"
   else
     bad "$dns_name does not resolve through the host resolver"
+  fi
+fi
+
+if [ "$(get_flag smartd)" = "1" ]; then
+  if run 'systemctl is-active --quiet smartd.service'; then
+    ok "smartd active (scheduled NVMe self-tests)"
+  else
+    bad "smartd is not active"
+  fi
+  # Same device modules/smartd.nix and the nvme-wear collector read. Needs
+  # root (NVMe get-log is privileged); admin has passwordless sudo.
+  if run 'sudo -n smartctl -H /dev/nvme0n1 >/dev/null 2>&1'; then
+    ok "NVMe SMART health check passes"
+  else
+    bad "smartctl -H reports an unhealthy or unreadable NVMe"
   fi
 fi
 

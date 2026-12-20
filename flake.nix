@@ -83,6 +83,9 @@
         ./modules/monitoring-agent.nix
         ./modules/cgroup-metrics.nix
         ./modules/nvme-wear.nix
+        # SMART daemon: scheduled NVMe self-tests + journal alerting (the
+        # metrics half lives in nvme-wear above).
+        ./modules/smartd.nix
         # chrony instead of the pi5-pinned timesyncd (see the module header).
         ./modules/timesync.nix
         ./modules/chrony-metrics.nix

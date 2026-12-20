@@ -35,6 +35,8 @@ case "$cmd" in
   'systemctl is-active --quiet wireguard-wg0.service') exit 0 ;;
   'systemctl is-active --quiet unbound.service') exit 0 ;;
   'systemctl is-active --quiet incus-runtime-config.service') exit 0 ;;
+  'systemctl is-active --quiet smartd.service') exit 0 ;;
+  'sudo -n smartctl -H /dev/nvme0n1 >/dev/null 2>&1') exit 0 ;;
   'incus network show incusbr0 >/dev/null 2>&1') exit 0 ;;
   'incus network show incusbr-vpn >/dev/null 2>&1') exit 0 ;;
   'sudo -n nft list table ip incus-vpn-nat 2>/dev/null | grep -q masquerade') echo 'ip saddr 10.43.0.0/24 masquerade' ;;
@@ -70,8 +72,8 @@ bash_bin="$(command -v bash)"
 
 chmod +x "$tmp/bin/ssh" "$tmp/bin/nix"
 
-FLAGS_ON='vpn=1 vpnBridge=incusbr-vpn metrics=1 metricsAddress=127.0.0.1:9100 dnsAddress=127.0.0.1:1053 dns=1 zone=int.esselius.dev bootstrap=rpi5-test'
-FLAGS_OFF='vpn=0 vpnBridge=incusbr-vpn metrics=0 metricsAddress=127.0.0.1:9100 dnsAddress= dns=0 zone=int.esselius.dev bootstrap=rpi5-test'
+FLAGS_ON='vpn=1 vpnBridge=incusbr-vpn metrics=1 metricsAddress=127.0.0.1:9100 dnsAddress=127.0.0.1:1053 dns=1 zone=int.esselius.dev bootstrap=rpi5-test smartd=1'
+FLAGS_OFF='vpn=0 vpnBridge=incusbr-vpn metrics=0 metricsAddress=127.0.0.1:9100 dnsAddress= dns=0 zone=int.esselius.dev bootstrap=rpi5-test smartd=0'
 SYSTEM_OK=/nix/store/test-current-system
 SYSTEM_OTHER=/nix/store/some-other-generation
 
@@ -118,6 +120,6 @@ assert_fail "$(run_verify "$FLAGS_ON" "$SYSTEM_OTHER")" "stale generation detect
 
 # 3. Features disabled by config are skipped (an unexpected remote command
 #    would exit 255 and fail the run above).
-assert_ok "$(run_verify "$FLAGS_OFF" "$SYSTEM_OK")" "disabled VPN/metrics/DNS are skipped"
+assert_ok "$(run_verify "$FLAGS_OFF" "$SYSTEM_OK")" "disabled VPN/metrics/DNS/smartd are skipped"
 
 echo "verify-host mock tests: OK"
