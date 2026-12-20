@@ -609,6 +609,11 @@ Confirmed working on real hardware (8 GB board):
   resolvers, both default bridges (`10.42.0.1`, `10.42.1.1`), both VPN bridges (`10.43.0.0/24`,
   `10.43.1.0/24`), and a test container on 4gb's VPN bridge are all reachable
 - Both hosts report `job=unbound` and `job=wireguard` alongside the node and Incus scrape jobs
+- chrony time sync (`modules/timesync.nix`, deployed to `rpi5-8gb`): `chronyd` active with
+  systemd-timesyncd off, synced to `time.cloudflare.com` (stratum 4) with the Google and pool
+  fallbacks online, and the `chrony-metrics` collector publishing `node_chrony_*` into the
+  node_exporter textfile directory (offset ~0.2 ms, drift ~4 ppm, 4/4 sources online). `rpi5-4gb`
+  receives the same config on its next deploy
 
 ### Incus config VM test (not in `nix flake check`)
 
