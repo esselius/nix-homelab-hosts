@@ -11,5 +11,5 @@
   # or its secrets file: otherwise the only symptom is a silent decryption
   # failure at boot (README "Known risks", sops).
   rpi5-8gb.age = "age1d8sutmfp9ew327lp5mnkncqa2y9dan4cfx80dxsdlsd2njzqzaus6wlr3e";
-  rpi5-4gb.age = "age1q0kwlktcdcd8xzv7naz0k5t5d7u37pcue0xykr3xnrwq0mj9q9vqkn2clq";
+  rpi5-4gb.age = "age1zjvukae9vuku7l6vkjp9jq6l5f7wmfracc8n6tka8rcd92ddqersk3uw55";
 }
