@@ -1,9 +1,12 @@
 version: '3'
 
 # Deploy/ops entry points, mirroring the README "Playbooks".
-# HOST is the source of truth; IP is resolved from inventory.nix. Setting IP is
-# only an override for a temporary/bootstrap address and must match inventory
-# unless ALLOW_IP_OVERRIDE=1.
+# HOST is the source of truth; its inventory address is validated by
+# scripts/host-ip.sh. The SSH destination is the host *name* (resolved through
+# the operator's ~/.ssh/config, where keys live), never the raw IP - an IP
+# destination would bypass those key settings. IP= is only an override for a
+# temporary/bootstrap address (no ssh alias exists yet) and must match
+# inventory unless ALLOW_IP_OVERRIDE=1.
 vars:
   FLAKE: '.'
   HOST: 'rpi5-8gb'
@@ -23,6 +26,8 @@ tasks:
       - |
         set -e
         ip="$(scripts/host-ip.sh "{{.HOST}}" "{{.IP}}")"
+        # Never dial the raw IP; the alias carries the ssh key settings.
+        if [ -n "{{.IP}}" ]; then target="{{.ADMIN}}@$ip"; else target="{{.ADMIN}}@{{.HOST}}"; fi
 
         if [ -n "$(git status --porcelain)" ] && [ "${ALLOW_DIRTY:-0}" != 1 ]; then
           echo "error: worktree is dirty; commit first or set ALLOW_DIRTY=1" >&2
@@ -43,18 +48,18 @@ tasks:
           nix build ".#nixosConfigurations.{{.HOST}}.config.system.build.toplevel" \
             --no-link --accept-flake-config
           nixos-rebuild switch --store-path "$system" \
-            --target-host "{{.ADMIN}}@$ip" --use-substitutes --sudo --diff
+            --target-host "$target" --use-substitutes --sudo --diff
         else
           echo "exact closure not in Cachix - falling back to an on-target build"
           nixos-rebuild switch --flake {{.FLAKE}}#{{.HOST}} \
-            --target-host "{{.ADMIN}}@$ip" --build-host "{{.ADMIN}}@$ip" --sudo --diff
+            --target-host "$target" --build-host "$target" --sudo --diff
         fi
 
-        if ! scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}" "$system"; then
+        if ! scripts/verify-host.sh "{{.HOST}}" "$target" "{{.ADMIN}}" "$system"; then
           echo "deploy verification failed for {{.HOST}}" >&2
           if [ "${AUTO_ROLLBACK:-0}" = 1 ]; then
             echo "rolling back to the previous generation" >&2
-            nixos-rebuild switch --rollback --target-host "{{.ADMIN}}@$ip" --sudo
+            nixos-rebuild switch --rollback --target-host "$target" --sudo
           else
             echo "run 'task rollback HOST={{.HOST}}' to revert" >&2
           fi
@@ -67,9 +72,10 @@ tasks:
       - |
         set -e
         ip="$(scripts/host-ip.sh "{{.HOST}}" "{{.IP}}")"
+        if [ -n "{{.IP}}" ]; then target="{{.ADMIN}}@$ip"; else target="{{.ADMIN}}@{{.HOST}}"; fi
         # Assert the running generation is the one the flake currently builds.
         system="$(nix eval --raw ".#nixosConfigurations.{{.HOST}}.config.system.build.toplevel.outPath")"
-        scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}" "$system"
+        scripts/verify-host.sh "{{.HOST}}" "$target" "{{.ADMIN}}" "$system"
 
   rollback:
     desc: 'Roll HOST back to its previous NixOS generation and verify it'
@@ -77,8 +83,9 @@ tasks:
       - |
         set -e
         ip="$(scripts/host-ip.sh "{{.HOST}}" "{{.IP}}")"
-        nixos-rebuild switch --rollback --target-host "{{.ADMIN}}@$ip" --sudo
-        scripts/verify-host.sh "{{.HOST}}" "$ip" "{{.ADMIN}}"
+        if [ -n "{{.IP}}" ]; then target="{{.ADMIN}}@$ip"; else target="{{.ADMIN}}@{{.HOST}}"; fi
+        nixos-rebuild switch --rollback --target-host "$target" --sudo
+        scripts/verify-host.sh "{{.HOST}}" "$target" "{{.ADMIN}}"
 
   cache-push:
     desc: 'Push the host system closure to the caches (Cachix, then Attic if reachable)'
@@ -107,7 +114,7 @@ tasks:
       - |
         set -e
         ip="$(scripts/host-ip.sh "{{.HOST}}" "{{.IP}}")"
-        ssh "{{.ADMIN}}@$ip"
+        if [ -n "{{.IP}}" ]; then ssh "{{.ADMIN}}@$ip"; else ssh "{{.ADMIN}}@{{.HOST}}"; fi
 
   eval:
     desc: 'Evaluate a config path, e.g. task eval PATH=networking.hostName'

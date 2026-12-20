@@ -427,10 +427,12 @@ The Pi 5 build/flash/install and the hard/soft reset flows live in the `pi5`
 README ("Quick start"). This repository only builds its own installer image
 (`nix build .#images.rpi5-bootstrap`) and drives the running hosts.
 
-`HOST` (default `rpi5-8gb`) is the source of truth; the address comes from `inventory.nix`, e.g.
-`task deploy HOST=rpi5-4gb`. Set `IP=` only for a temporary/bootstrap address, and then also
-`ALLOW_IP_OVERRIDE=1`; a mismatched `HOST`/`IP` is refused. `task --list` shows the host
-operations this repo wraps.
+`HOST` (default `rpi5-8gb`) is the source of truth; its inventory address is validated against
+`inventory.nix`, e.g. `task deploy HOST=rpi5-4gb`. The ssh destination is the host *name*
+(`admin@rpi5-8gb`), resolved through `~/.ssh/config` where the key settings live - never the raw
+IP. `IP=` is only an override for a temporary/bootstrap address (dialled directly, since no ssh
+alias exists yet), and then also requires `ALLOW_IP_OVERRIDE=1`; a mismatched `HOST`/`IP` is
+refused. `task --list` shows the host operations this repo wraps.
 
 ### Secrets + ACME bootstrap (two-phase)
 

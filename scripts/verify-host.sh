@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Post-deploy smoke test for a running host.
-# Usage: scripts/verify-host.sh <host> <ip> [admin] [expected-system]
+# Usage: scripts/verify-host.sh <host> <target> [admin] [expected-system]
+#
+# <target> is the ssh destination ("[user@]host-or-ip"); callers normally pass
+# the host name so the operator's ~/.ssh/config carries the key settings - see
+# Taskfile.yml ("never dial the raw IP").
 #
 # `expected-system` (the flake's `config.system.build.toplevel.outPath`) makes
 # the script fail on a stale or partially activated generation, not just an
@@ -18,13 +22,13 @@
 # Set CACHE_STRICT=1 to make it fatal instead.
 set -euo pipefail
 
-host="${1:?usage: $0 <host> <ip> [admin] [expected-system]}"
-ip="${2:?usage: $0 <host> <ip> [admin] [expected-system]}"
+host="${1:?usage: $0 <host> <target> [admin] [expected-system]}"
+target="${2:?usage: $0 <host> <target> [admin] [expected-system]}"
 admin="${3:-admin}"
 expected_system="${4:-}"
 cache_url="${CACHE_URL:-https://cache.int.esselius.dev/homelab}"
 
-ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$admin@$ip")
+ssh_cmd=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$admin@$target")
 fail=0
 
 run() {
@@ -45,7 +49,7 @@ warn() {
 }
 
 if ! run true >/dev/null 2>&1; then
-  echo "FAIL: cannot ssh to $admin@$ip ($host)" >&2
+  echo "FAIL: cannot ssh to $admin@$target ($host)" >&2
   exit 1
 fi
 

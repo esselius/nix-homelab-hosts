@@ -79,8 +79,11 @@ flow, which this repo no longer wraps.
   (whose shellHook sets `SOPS_AGE_KEY_CMD`), via
   `task secrets:edit FILE=secrets/<host>.yaml`.
 - Deploy with `--target-host` only; no `--build-host` needed on the normal path
-  (Nix builds via the configured aarch64-linux builder):
-  `nixos-rebuild switch --flake .#rpi5-8gb --target-host admin@<ip> --sudo`.
+  (Nix builds via the configured aarch64-linux builder), and dial the host
+  *name*, not its IP - the alias in `~/.ssh/config` carries the key settings:
+  `nixos-rebuild switch --flake .#rpi5-8gb --target-host admin@rpi5-8gb --sudo`.
+  (Plain `task deploy` does this for you; `IP=` is only the bootstrap
+  override.)
   `task deploy` probes the exact toplevel in Cachix; on a miss it adds
   `--build-host <target>` to build on the host itself.
 - Host addresses live in `inventory.nix`; resolve them with
